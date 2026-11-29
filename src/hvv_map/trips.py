@@ -19,6 +19,7 @@ from hvv_map.departures_tree import (
     parse_anchor,
     refined_model,
     train_number,
+    ubahn_series,
     vehicles_text,
 )
 
@@ -425,6 +426,48 @@ def carry_live_delay(rows: list[dict], course: dict | None, live_anchor: datetim
         return
     for row in rows[last + 1 :]:
         row["delay"] = None
+
+
+# Platforms are up to 120 m long: at most 2 DT4 (~60 m) or 3 DT5 (~40 m).
+MAX_UNITS = {"DT4": 2, "DT5": 3}
+
+
+def _vehicle_key(vehicle: dict) -> tuple:
+    return vehicle.get("id"), vehicle.get("number")
+
+
+def _union(lists: list[list]) -> list:
+    return list({_vehicle_key(v): v for vs in lists for v in vs}.values())
+
+
+def _too_long(vehicles: list) -> bool:
+    length = sum(
+        1 / MAX_UNITS[series[:3]]
+        for series in map(ubahn_series, (v.get("number") for v in vehicles))
+        if series and series[:3] in MAX_UNITS
+    )
+    return length > 1 + 1e-9
+
+
+def trip_vehicles(per_stop: list[list], ubahn: bool) -> list:
+    """Vehicles of a trip from those of its live stops, in stop order.
+
+    U-Bahn: GTI often reports the previous train's units at the first stops of
+    a trip; if from a stop in the first half on the trip shares no unit with
+    its first stop, the stops before it are dropped. A train longer than a
+    platform mixes two trains: then only the last stop's units count, or none."""
+    lists = [vs for vs in per_stop if vs]
+    if not ubahn or not lists:
+        return _union(lists)
+    first = {_vehicle_key(v) for v in lists[0]}
+    for i in range(1, len(lists) // 2 + 1):
+        if all(first.isdisjoint(map(_vehicle_key, vs)) for vs in lists[i:]):
+            lists = lists[i:]
+            break
+    vehicles = _union(lists)
+    if _too_long(vehicles):
+        vehicles = _union(lists[-1:])
+    return [] if _too_long(vehicles) else vehicles
 
 
 def _vehicle_fields(
@@ -1096,8 +1139,9 @@ def build_trip_table(
                 and _is_missing(trip, status, live_fresh, memory)
             ):
                 status = STATUS_MISSING
-        vehicles = [v for s in matched for v in s["match"]["_vehicles"]]
-        unique = list({(v.get("id"), v.get("number")): v for v in vehicles}.values())
+        unique = trip_vehicles(
+            [s["match"]["_vehicles"] for s in matched], _is_ubahn(trip["line_obj"])
+        )
         delays = [
             s["match"]["delay"] for s in matched if s["match"]["delay"] is not None
         ]
