@@ -1143,3 +1143,58 @@ def test_trip_end_includes_the_delay():
     assert trip_end(trip, None) == datetime(2026, 10, 25, 6, 38)
     assert trip_end(trip, course) == datetime(2026, 10, 25, 6, 39)
     assert trip_end({"stops": [{"planned": planned, "match": None}]}, None) == planned
+
+
+def _units(*numbers):
+    return [{"id": f"FzgID_{n}", "number": str(n)} for n in numbers]
+
+
+def test_previous_trains_units_at_the_first_stops_are_dropped():
+    from hvv_map.trips import trip_vehicles
+
+    stops = [_units(324, 416), _units(355, 417), _units(355, 417), _units(355, 417)]
+    assert [v["number"] for v in trip_vehicles(stops, True)] == ["355", "417"]
+
+
+def test_units_kept_from_the_first_stop_are_not_dropped():
+    from hvv_map.trips import trip_vehicles
+
+    stops = [_units(355), _units(355, 417), _units(355, 417)]
+    assert [v["number"] for v in trip_vehicles(stops, True)] == ["355", "417"]
+
+
+def test_a_change_in_the_second_half_is_kept():
+    from hvv_map.trips import trip_vehicles
+
+    stops = [_units(355), _units(355), _units(417)]
+    assert [v["number"] for v in trip_vehicles(stops, True)] == ["355", "417"]
+
+
+def test_a_train_longer_than_the_platform_keeps_the_last_stops_units():
+    from hvv_map.trips import trip_vehicles
+
+    mixed = [_units(101, 102, 103), _units(101, 102)]
+    assert [v["number"] for v in trip_vehicles(mixed, True)] == ["101", "102"]
+    assert trip_vehicles([_units(101, 102), _units(101, 102, 103)], True) == []
+    three_dt5 = [_units(301, 302), _units(301, 302, 303)]
+    assert len(trip_vehicles(three_dt5, True)) == 3
+
+
+def test_other_modes_keep_all_vehicles():
+    from hvv_map.trips import trip_vehicles
+
+    stops = [_units(1), _units(2), _units(3), _units(4)]
+    assert len(trip_vehicles(stops, False)) == 4
+
+
+def test_trip_row_shows_the_units_after_the_first_stop():
+    plan = {"1": _plan_entry("U3", 6, [("A", 302), ("B", 306)])}
+    live = {
+        "anchor": LIVE_ANCHOR,
+        "departures": [
+            _live("U3", "A", 2, 6, vehicles=_units(324, 416)),
+            _live("U3", "B", 6, 6, vehicles=_units(355, 417)),
+        ],
+    }
+    trip = build_trip_table(plan, PLAN_ANCHOR, live)["trips"][0]
+    assert trip["vehicles"] == "DT5.1 (355), DT5.1 (417)"

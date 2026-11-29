@@ -262,6 +262,11 @@ the last state with it is commit `85caf4e`
   U-Bahn or AKN trains at the same platform (or on the same section between
   the same platforms, the later one not behind), the one that came later
   is shown waiting at its previous stop; without platform data both stay.
+- At the first stops of a U-Bahn trip GTI often reports the units of the
+  previous train. If from a stop in the first half on the trip shares no
+  unit with its first stop, the units before are ignored. More units than a
+  120 m platform holds (2 DT4 or 3 DT5) mix two trains: then the last stop's
+  units are shown, or none.
 - Straight links (shapes with sparse points, e.g. replacement buses) are
   flagged `straight` and only drawn with the "Luftlinien" checkbox.
 - GTFS mode assignment (U/S/AKN/ferry) is mostly a direct `route_type`
