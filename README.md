@@ -78,6 +78,16 @@ The fetcher also archives every departureList and departureCourse answer in
 `GTI_ARCHIVE_KEEP_DAYS` operating days (default 4). `GTI_ARCHIVE_DB_PATH`
 sets another file; an empty value turns the archive off.
 
+`scripts/archive_day.sh DB DEST [YYYY-MM-DD]` keeps a finished operating day
+(default yesterday) beyond that: it copies the archive with `VACUUM INTO`,
+deletes the other days, checks the copy and packs it as
+`DEST/gti_live_YYYY-MM-DD.sqlite.zst` (zstd -19, long window; unpack with
+`zstd -d --long=27`). Needs `sqlite3` and `zstd` on the host. Run it after the
+day ends at 03:00, e.g. by cron at 04:40:
+```
+40 4 * * * /path/to/HVVMap/scripts/archive_day.sh /path/to/gti_live.sqlite /path/to/archive >> /path/to/archive/archive.log 2>&1
+```
+
 `HVV_WING_LINES` (default `S1`) lists the lines with wing-train pairing
 (coupled parts drawn as one train); an empty value turns it off, so every
 part is drawn on its own and stacked with the others.
