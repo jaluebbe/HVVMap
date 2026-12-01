@@ -145,14 +145,24 @@ def subline_hops(
 REAL_TRACK_MAX_HOP_M = 6000.0  # longer point gaps are straight links, not track
 
 
+# GTI now and then returns a path over other stations (Saarlandstraße ->
+# Barmbek via Borgweg and back: 4.9 km for 0.8 km). Real tracks stay below
+# ~2.1x the straight distance (U4 Überseequartier - Jungfernstieg).
+DETOUR_MAX_FACTOR = 3.0
+DETOUR_MIN_EXTRA_M = 1000.0
+
+
 def is_real_track(segment: Coordinates | None) -> bool:
-    """True for a stored track: more than two points, no long straight gap."""
+    """True for a stored track: more than two points, no long straight gap,
+    no detour far beyond the straight distance of its ends."""
     if not segment or len(segment) <= 2:
         return False
-    return all(
-        haversine(a[0], a[1], b[0], b[1]) <= REAL_TRACK_MAX_HOP_M
-        for a, b in zip(segment, segment[1:])
-    )
+    hops = [haversine(a[0], a[1], b[0], b[1]) for a, b in zip(segment, segment[1:])]
+    if max(hops) > REAL_TRACK_MAX_HOP_M:
+        return False
+    length = sum(hops)
+    direct = haversine(segment[0][0], segment[0][1], segment[-1][0], segment[-1][1])
+    return length <= DETOUR_MAX_FACTOR * direct or length - direct <= DETOUR_MIN_EXTRA_M
 
 
 CLIP_MAX_OFFSET_M = 400.0  # station may lie this far from the track it is cut at

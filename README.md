@@ -272,6 +272,10 @@ the last state with it is commit `85caf4e`
   U-Bahn or AKN trains at the same platform (or on the same section between
   the same platforms, the later one not behind), the one that came later
   is shown waiting at its previous stop; without platform data both stay.
+- `departureCourse` now and then returns a track over other stations
+  (Saarlandstraße -> Barmbek via Borgweg and back, 4.9 km for 0.8 km). A
+  track more than 3x as long as the straight distance of its ends (and over
+  1 km longer) is no track; a real one already stored is kept.
 - At the first stops of a U-Bahn trip GTI often reports the units of the
   previous train. If from a stop in the first half on the trip shares no
   unit with its first stop, the units before are ignored. More units than a

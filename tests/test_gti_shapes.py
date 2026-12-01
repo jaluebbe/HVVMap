@@ -612,3 +612,25 @@ def test_clipped_hop_tracks_fill_hops_from_a_longer_stored_track():
 
     assert tracks[("A", "B")] == path[6:9][::-1]
     assert tracks[("B", "Z")] == path[0:7][::-1]
+
+
+def test_is_real_track_rejects_a_detour_over_other_stations():
+    # 0.8 km pair drawn via a station 1.2 km away and back twice (4.9 km)
+    there_and_back = [[10.0, 53.0], [10.012, 53.0], [9.982, 53.0], [10.0, 53.0]] * 2
+    assert not is_real_track([*there_and_back, [10.012, 53.0]])
+
+
+def test_is_real_track_keeps_curves_and_short_loops():
+    curve = [[10.0, 53.0], [10.01, 53.01], [10.02, 53.0]]  # ~1.4x straight
+    assert is_real_track(curve)
+    loop = [[10.0, 53.0], [10.003, 53.002], [10.006, 53.0], [10.001, 53.0]]
+    assert is_real_track(loop)  # 4x, but only ~500 m extra (bus around a block)
+
+
+def test_store_segment_keeps_a_real_track_over_a_detour():
+    conn = open_db(":memory:")
+    real = [[10.0, 53.0], [10.006, 53.0], [10.012, 53.0]]
+    store_segment(conn, "A", "B", real)
+    detour = [[10.0, 53.0], [10.012, 53.0], [9.982, 53.0], [10.0, 53.0], [10.012, 53.0]]
+    store_segment(conn, "A", "B", detour)
+    assert get_segment(conn, "A", "B") == real
