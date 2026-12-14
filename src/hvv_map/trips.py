@@ -702,6 +702,21 @@ LIVE_TRIP_KEEP_MINUTES = 3  # a live-only trip is shown this long past its end
 LIVE_TRIP_MEMORY_SECONDS = 6 * 3600
 
 
+FOREIGN_ROW_MINUTES = 30
+
+
+def _foreign_row(
+    entry: dict, planned: datetime, plan_times: list[datetime] | None
+) -> bool:
+    """GTI now and then lists departures of a later trip of the same line
+    under the serviceId of a running one, without vehicles and shifted by up
+    to 2 h. Such a row is far from every planned stop of its serviceId."""
+    if entry["extra"] or entry["_vehicles"] or not plan_times:
+        return False
+    limit = timedelta(minutes=FOREIGN_ROW_MINUTES)
+    return all(abs(planned - at) > limit for at in plan_times)
+
+
 def _live_trip_stop(entry: dict, station_id: str, planned: datetime) -> dict:
     return {
         "station_id": station_id,
@@ -982,6 +997,9 @@ def build_trip_table(
     memory = vehicle_memory or {}
 
     trips = _plan_trips(by_service, plan_anchor)
+    planned_of: dict[str, list[datetime]] = defaultdict(list)
+    for trip in trips:
+        planned_of[trip["service_id"]].extend(s["planned"] for s in trip["stops"])
     live_only, quality_counts, live_total = [], defaultdict(int), 0
     live_fresh = now is None or now - live_anchor <= timedelta(
         minutes=LIVE_FRESH_MINUTES
@@ -1063,6 +1081,9 @@ def build_trip_table(
                 per_line[line_name]["matched"] += 1
         for l in free:
             entry, planned = lives[l]
+            if _foreign_row(entry, planned, planned_of.get(str(entry["service_id"]))):
+                live_only.append({**_public(entry), "reason": "fremde Zeile"})
+                continue
             live_found.append((entry, station_id, planned))
             if not entry["extra"] and str(entry["service_id"]) in by_service:
                 live_only.append({**_public(entry), "reason": "Plan-ID ohne Zuordnung"})

@@ -840,6 +840,24 @@ def test_unpaired_departure_with_a_plan_service_id_is_reported():
     assert [e["reason"] for e in table["live_only"]] == ["Plan-ID ohne Zuordnung"]
 
 
+def test_row_of_a_later_trip_under_a_running_service_id_is_no_trip():
+    # GTI lists a later trip's departure, an hour off, under serviceId 77
+    plan = {"77": _plan_entry("U1", 6, [("A", 302), ("B", 306)])}
+    live = {
+        "anchor": LIVE_ANCHOR,
+        "departures": [
+            _live("U1", "A", 2, 6, service_id=77),
+            _live("U1", "B", 66, 6, service_id=77),
+        ],
+    }
+
+    table = build_trip_table(plan, PLAN_ANCHOR, live)
+
+    assert [t["service_id"] for t in table["trips"]] == ["77"]
+    assert not any(t["live_only"] for t in table["trips"])
+    assert [e["reason"] for e in table["live_only"]] == ["fremde Zeile"]
+
+
 def _missing_plan():
     plan = dict(PLAN)
     plan["2"] = _plan_entry("U1", 6, [("C", 303), ("D", 308)])
