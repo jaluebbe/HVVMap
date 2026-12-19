@@ -140,6 +140,11 @@ body {
     pointer-events: none;
 }
 
+/* Position from the timetable only, see planOnly */
+.hvv-marker-plan img {
+    opacity: 0.45;
+}
+
 .hvv-marker-delay {
     color: #d32f2f;
     font-weight: bold;

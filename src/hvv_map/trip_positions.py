@@ -150,6 +150,20 @@ def _train_number_text(number: str) -> str:
     return text
 
 
+def _plan_only(row: dict) -> bool:
+    """No realtime at any stop (delay, cancellation, extra) and no units: the
+    position is the timetable's, not the train's."""
+    if row.get("vehicles"):
+        return False
+    for stop in row["stops"]:
+        match = stop.get("match") or {}
+        if stop.get("delay") is not None or stop.get("cancelled"):
+            return False
+        if match.get("delay") is not None or match.get("extra"):
+            return False
+    return True
+
+
 def _feature(
     row: dict,
     destination: str,
@@ -170,7 +184,10 @@ def _feature(
             text = f"{text}<br>{_train_number_text(row['train_number'])}"
         else:
             text = f"{text}<br>Zugnr. {row['train_number']}"
-    if minutes > 0:
+    plan_only = _plan_only(row)
+    if plan_only:
+        text = f"{text}<br>nach Fahrplan, ohne Echtzeit"
+    elif minutes > 0:
         text = f"{text}<br>+{minutes} Minuten"
     icon = (
         f"https://cloud.geofox.de/icon/line?height={ICON_HEIGHT}"
@@ -193,6 +210,7 @@ def _feature(
             "delay": minutes,
             "straight": straight,
             "units": _unit_numbers(row),
+            "planOnly": plan_only,
         },
     }
 

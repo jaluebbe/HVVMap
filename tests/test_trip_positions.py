@@ -103,6 +103,31 @@ def test_delay_is_reported_in_minutes():
     assert "+2 Minuten" in feature["properties"]["text"]
 
 
+def _plan_row(**extra):
+    row = _row(**extra)
+    for stop in row["stops"]:
+        stop["delay"] = None
+    return row
+
+
+def test_trip_without_any_realtime_is_marked_as_plan_only():
+    [feature] = _positions(_plan_row())
+
+    assert feature["properties"]["planOnly"] is True
+    assert feature["properties"]["text"].endswith("nach Fahrplan, ohne Echtzeit")
+
+
+def test_one_realtime_sign_is_enough_for_a_live_trip():
+    delayed = _plan_row()
+    delayed["stops"][2]["delay"] = 0
+    extra = _plan_row()
+    extra["stops"][0]["match"] = {"delay": None, "extra": True}
+
+    for row in (delayed, extra, _plan_row(vehicles="DT5.1 (388)")):
+        [feature] = _positions(row)
+        assert feature["properties"]["planOnly"] is False
+
+
 def test_cancelled_finished_and_unknown_station_trips_have_no_vehicle():
     cancelled = _row(status="ausgefallen")
     cancelled["stops"] = [{**s, "cancelled": True} for s in cancelled["stops"]]
