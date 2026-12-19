@@ -528,7 +528,7 @@ function buildLineIconFallback(name, height) {
 
 function buildMarkerElement(properties) {
     const wrapper = document.createElement('div');
-    wrapper.className = 'hvv-marker-wrapper';
+    wrapper.className = properties.planOnly ? 'hvv-marker-wrapper hvv-marker-plan' : 'hvv-marker-wrapper';
     wrapper.hvvLine = properties.line;  // read by stackOffsets
     wrapper.hvvLabelText = properties.label;
 
@@ -1147,7 +1147,8 @@ function initHvvVehicleLayers(initialSourceKey) {
                 seen.add(key);
                 // Everything buildMarkerElement renders; a change rebuilds the marker.
                 const look = JSON.stringify([modeKey, properties.icon, properties.iconHeight,
-                    properties.line, properties.label, properties.delay, properties.text, properties.units]);
+                    properties.line, properties.label, properties.delay, properties.text, properties.units,
+                    properties.planOnly]);
                 let entry = positionEntries.get(key);
                 if (entry && entry.look === look) {
                     entry.marker.setLngLat(feature.geometry.coordinates);
