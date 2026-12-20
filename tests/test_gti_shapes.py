@@ -688,11 +688,16 @@ def test_repair_wrong_direction_drops_schedule_and_reversed_tracks(tmp_path):
     store_segment(
         conn, "Master:3", "Master:2", [[10.16, 53.67], [10.155, 53.675], [10.15, 53.68]]
     )
+    store_segment(conn, "Master:2", "Master:3", [[10.15, 53.68], [10.16, 53.67]])
     offsets = [{"id": f"Master:{i}", "name": "", "offset": 0} for i in (1, 2, 3)]
     store_schedule(conn, "L1|Master:3|Master:2|Master:1", "7", offsets)
     store_schedule(conn, "L1|Master:1|Master:2|Master:3", "8", offsets)
 
-    assert repair_wrong_direction(conn) == (1, 1)
+    store_schedule(conn, "L1|Master:2|Master:1", "9", offsets[:2][::-1])
+
+    # 3 -> 2 -> 1 (wrong course) and 2 -> 1 (only the reversed 1 -> 2 left)
+    assert repair_wrong_direction(conn) == (2, 1)
     assert get_segment(conn, "Master:2", "Master:1") is None
     assert get_segment(conn, "Master:3", "Master:2") is not None
     assert load_schedule(conn, "L1|Master:1|Master:2|Master:3") is not None
+    assert load_schedule(conn, "L1|Master:2|Master:1") is None

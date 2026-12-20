@@ -543,7 +543,10 @@ def _runs_against(subline: list[dict], order: list[str]) -> bool:
 def repair_wrong_direction(conn: sqlite3.Connection) -> tuple[int, int]:
     """Drop schedules taken from a trip of the other direction, plus the
     segments of their declared pairs that are just the opposite track
-    reversed; both are fetched again. Returns (schedules, segments) dropped."""
+    reversed; both are fetched again. Also drops the schedules of sublines
+    drawn with a reversed opposite track for want of their own, as a resolved
+    subline is not queried again for those. Returns (schedules, segments)
+    dropped."""
     rows = conn.execute(
         "SELECT subline_key, stop_offsets_json FROM subline_schedule"
     ).fetchall()
@@ -563,6 +566,14 @@ def repair_wrong_direction(conn: sqlite3.Connection) -> tuple[int, int]:
                     "DELETE FROM segments WHERE from_id = ? AND to_id = ?", (a, b)
                 )
                 segments += 1
+    stored = set(conn.execute("SELECT from_id, to_id FROM segments").fetchall())
+    for key, _offsets_json in rows:
+        ids = key.split("|")[1:]
+        if any((a, b) not in stored and (b, a) in stored for a, b in zip(ids, ids[1:])):
+            deleted = conn.execute(
+                "DELETE FROM subline_schedule WHERE subline_key = ?", (key,)
+            ).rowcount
+            schedules += deleted
     conn.commit()
     return schedules, segments
 
