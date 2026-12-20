@@ -876,6 +876,10 @@ def main() -> None:
     from hvv_map.gti_client import GtiClient
     from hvv_map.redis_client import get_redis_client
 
+    if "--repair-wrong-direction" in sys.argv[1:]:
+        schedules, segments = repair_wrong_direction(open_db())
+        print(f"dropped {schedules} schedules and {segments} reversed segments")
+        return
     summary, derived = run_update(GtiClient(), get_redis_client(), open_db())
     print(
         f"{summary['resolved']} newly resolved, {summary['skipped']} already "
