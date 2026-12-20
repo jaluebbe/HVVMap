@@ -5,6 +5,8 @@ from hvv_map.gti_shapes import (
     BERLIN_TZ,
     _concat_coordinates,
     _declared_segment_bridges,
+    _runs_against,
+    repair_wrong_direction,
     _departure_query,
     _extract_course,
     get_segment,
@@ -180,12 +182,30 @@ def test_declared_segment_bridges_bridges_a_hidden_intermediate_stop():
     ]
 
 
-def test_declared_segment_bridges_handles_reverse_direction():
+def test_declared_segment_bridges_skips_the_opposite_direction():
+    # The other direction's track is a separate one; reversing it would
+    # overwrite the real track of this direction.
     subline = [{"id": "Master:3", "name": "C"}, {"id": "Master:1", "name": "A"}]
-    bridges = _declared_segment_bridges(subline, REAL_SEGMENTS)
-    assert bridges == [
-        ("Master:3", "Master:1", [[10.16, 53.67], [10.15, 53.68], [10.1, 53.7]])
+    assert _declared_segment_bridges(subline, REAL_SEGMENTS) == []
+
+
+def test_declared_segment_bridges_on_a_loop_course():
+    segments = REAL_SEGMENTS + [
+        ("Master:3", "Master:1", [[10.16, 53.67], [10.1, 53.7]])
     ]
+    subline = [{"id": "Master:3", "name": "C"}, {"id": "Master:1", "name": "A"}]
+    assert _declared_segment_bridges(subline, segments) == [
+        ("Master:3", "Master:1", [[10.16, 53.67], [10.1, 53.7]])
+    ]
+
+
+def test_runs_against_detects_a_course_of_the_other_direction():
+    forward = [{"id": "Master:1"}, {"id": "Master:2"}, {"id": "Master:3"}]
+    order = ["Master:1", "Master:2", "Master:3"]
+    assert not _runs_against(forward, order)
+    assert _runs_against(forward[::-1], order)
+    assert not _runs_against([{"id": "Master:3"}, {"id": "Master:9"}], order)
+    assert not _runs_against(forward[1:] + forward[:1], order + ["Master:1"])
 
 
 def test_declared_segment_bridges_skips_pair_not_in_real_course():
@@ -634,3 +654,45 @@ def test_store_segment_keeps_a_real_track_over_a_detour():
     detour = [[10.0, 53.0], [10.012, 53.0], [9.982, 53.0], [10.0, 53.0], [10.012, 53.0]]
     store_segment(conn, "A", "B", detour)
     assert get_segment(conn, "A", "B") == real
+
+
+def test_update_gti_shapes_rejects_a_course_of_the_other_direction(tmp_path):
+    # GTI answered a query for the 3 -> 1 subline with the 1 -> 3 trip: its
+    # tracks must not be stored reversed under 3 -> 2 / 2 -> 1, nor its
+    # timetable as the subline's schedule.
+    by_service = {
+        "1": _entry("L1", ("Master:3", "Master:2", "Master:1"), dlid="de:hvv:L1:")
+    }
+    redis_client = _FakeRedis(
+        {
+            "hvv:departures:by_service": by_service,
+            "hvv:departures:anchor_start": {"date": "2026-09-21", "time": "04:00:00"},
+        }
+    )
+    conn = open_db(str(tmp_path / "gti_shapes.db"))
+
+    summary = update_gti_shapes(_FakeClient(COURSE_RESPONSE), redis_client, conn)
+
+    assert summary["resolved"] == 0 and summary["failed"] == 1
+    assert get_segment(conn, "Master:2", "Master:1") is None
+    assert get_segment(conn, "Master:3", "Master:2") is None
+    [row] = conn.execute("SELECT result FROM course_log").fetchall()
+    assert row == ("wrong_direction",)
+
+
+def test_repair_wrong_direction_drops_schedule_and_reversed_tracks(tmp_path):
+    conn = open_db(str(tmp_path / "gti_shapes.db"))
+    forward = [[10.1, 53.7], [10.12, 53.69], [10.15, 53.68]]
+    store_segment(conn, "Master:1", "Master:2", forward)
+    store_segment(conn, "Master:2", "Master:1", forward[::-1])
+    store_segment(
+        conn, "Master:3", "Master:2", [[10.16, 53.67], [10.155, 53.675], [10.15, 53.68]]
+    )
+    offsets = [{"id": f"Master:{i}", "name": "", "offset": 0} for i in (1, 2, 3)]
+    store_schedule(conn, "L1|Master:3|Master:2|Master:1", "7", offsets)
+    store_schedule(conn, "L1|Master:1|Master:2|Master:3", "8", offsets)
+
+    assert repair_wrong_direction(conn) == (1, 1)
+    assert get_segment(conn, "Master:2", "Master:1") is None
+    assert get_segment(conn, "Master:3", "Master:2") is not None
+    assert load_schedule(conn, "L1|Master:1|Master:2|Master:3") is not None
