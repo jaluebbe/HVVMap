@@ -512,6 +512,61 @@ def _concat_coordinates(coordinate_lists: list[Coordinates]) -> Coordinates:
     return result
 
 
+def _forward_span(order: list[str], a: str, b: str) -> tuple[int, int] | None:
+    """Positions (i, j), i < j, of a and the first b after it in order; None
+    if b never follows a."""
+    for i, station_id in enumerate(order):
+        if station_id == a:
+            for j in range(i + 1, len(order)):
+                if order[j] == b:
+                    return i, j
+    return None
+
+
+def _course_order(segments: list[tuple[str, str, Coordinates]]) -> list[str]:
+    return [segments[0][0]] + [seg[1] for seg in segments]
+
+
+def _runs_against(subline: list[dict], order: list[str]) -> bool:
+    """True if the course station order serves a declared pair of the subline
+    only the other way round, i.e. GTI answered with a trip of the other
+    direction."""
+    present = set(order)
+    return any(
+        a["id"] in present
+        and b["id"] in present
+        and _forward_span(order, a["id"], b["id"]) is None
+        for a, b in zip(subline, subline[1:])
+    )
+
+
+def repair_wrong_direction(conn: sqlite3.Connection) -> tuple[int, int]:
+    """Drop schedules taken from a trip of the other direction, plus the
+    segments of their declared pairs that are just the opposite track
+    reversed; both are fetched again. Returns (schedules, segments) dropped."""
+    rows = conn.execute(
+        "SELECT subline_key, stop_offsets_json FROM subline_schedule"
+    ).fetchall()
+    schedules = segments = 0
+    for key, offsets_json in rows:
+        ids = key.split("|")[1:]
+        order = [stop["id"] for stop in json.loads(offsets_json)]
+        subline = [{"id": station_id} for station_id in ids]
+        if not _runs_against(subline, order):
+            continue
+        conn.execute("DELETE FROM subline_schedule WHERE subline_key = ?", (key,))
+        schedules += 1
+        for a, b in zip(ids, ids[1:]):
+            own, opposite = get_segment(conn, a, b), get_segment(conn, b, a)
+            if own is not None and opposite is not None and own == opposite[::-1]:
+                conn.execute(
+                    "DELETE FROM segments WHERE from_id = ? AND to_id = ?", (a, b)
+                )
+                segments += 1
+    conn.commit()
+    return schedules, segments
+
+
 def _declared_segment_bridges(
     subline: list[dict], segments: list[tuple[str, str, Coordinates]]
 ) -> list[tuple[str, str, Coordinates]]:
@@ -523,23 +578,17 @@ def _declared_segment_bridges(
     _subline_coordinates() falls back to a straight line for it even though
     the real geometry is already known, just filed under the intermediate
     stations' own pairs. Bridges each declared-adjacent pair by concatenating
-    whichever real segments span it, in either direction."""
+    the real segments that span it in travel direction."""
     if not segments:
         return []
-    real_order = [segments[0][0]] + [seg[1] for seg in segments]
-    index_of = {station_id: i for i, station_id in enumerate(real_order)}
-
+    order = _course_order(segments)
     bridges = []
     for a, b in zip(subline, subline[1:]):
-        i, j = index_of.get(a["id"]), index_of.get(b["id"])
-        if i is None or j is None or i == j:
+        span = _forward_span(order, a["id"], b["id"])
+        if span is None:
             continue
-        if j > i:
-            coordinates = _concat_coordinates([seg[2] for seg in segments[i:j]])
-        else:
-            coordinates = _concat_coordinates(
-                [list(reversed(seg[2])) for seg in reversed(segments[j:i])]
-            )
+        i, j = span
+        coordinates = _concat_coordinates([seg[2] for seg in segments[i:j]])
         bridges.append((a["id"], b["id"], coordinates))
     return bridges
 
@@ -634,6 +683,11 @@ def update_gti_shapes(
             extracted, error, detail, info = _query_course(
                 client, service_id, entry, anchor_start
             )
+            if extracted is not None and _runs_against(
+                subline, _course_order(extracted[0])
+            ):
+                extracted, error = None, "wrong_direction"
+                info["error"] = "wrong direction"
             log_course(
                 conn,
                 run_id,
