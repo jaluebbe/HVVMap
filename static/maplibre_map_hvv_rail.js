@@ -5,8 +5,8 @@
 const RAIL_STYLE_ENDPOINT = '/api/vector/overlay/style.json';
 // Basemap railway lines the overlay replaces; hidden while it is shown.
 const RAIL_BASEMAP_LAYERS = [
-    'railway_transit', 'railway_transit_dashline', 'railway_service',
-    'railway_service_dashline', 'railway', 'railway_dashline',
+    'railway_minor_tunnel', 'railway_tunnel', 'railway_transit', 'railway_transit_dashline',
+    'railway_service', 'railway_service_dashline', 'railway', 'railway_dashline',
 ];
 
 // Above the basemap's roads, rails and street names, below its place names
