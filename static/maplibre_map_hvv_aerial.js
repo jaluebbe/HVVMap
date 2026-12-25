@@ -4,7 +4,9 @@
 const AERIAL_WMS = 'https://geodienste.hamburg.de/wms_dop_zeitreihe_belaubt';
 const AERIAL_LAYER = 'dop_zeitreihe_belaubt';
 const AERIAL_YEAR = 2024;
-const AERIAL_ATTRIBUTION = 'Luftbild: LGV Hamburg, <a href="https://www.govdata.de/dl-de/by-2-0" target="_blank">dl-de/by-2.0</a>';
+const AERIAL_LGV_URL = 'https://www.hamburg.de/politik-und-verwaltung/behoerden/behoerde-fuer-stadtentwicklung-und-wohnen/aemter-und-landesbetrieb/landesbetrieb-geoinformation-und-vermessung';
+const AERIAL_ATTRIBUTION = `Luftbild: <a href="${AERIAL_LGV_URL}" target="_blank">LGV Hamburg</a>, `
+    + '<a href="https://www.govdata.de/dl-de/by-2-0" target="_blank">dl-de/by-2.0</a>';
 // The WMS renders only below 1:5000, so tiles request oversized images;
 // transparent outside Hamburg, where the basemap shows through.
 const AERIAL_TILES = [
