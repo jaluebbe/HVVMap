@@ -164,6 +164,14 @@ they're built directly from the static feed on first run.
   HVV's. It only appears if an overlay file is mounted; the page option `rail`
   overrides, by default the checkbox is offered. While visible, "OpenRailwayMap" is added to
   the map attribution.
+  The checkbox "Luftbild" (off by default, `maplibre_map_hvv_aerial.js`) shows
+  the leaf-on orthophotos of the LGV Hamburg (WMS `wms_dop_zeitreihe_belaubt`,
+  newest year) from zoom 15, above the basemap roads and rails, below its
+  place names and the live layers. Outside Hamburg the tiles are transparent,
+  so the basemap shows through. The page option `aerial` overrides, by default
+  the checkbox is offered. While visible, the LGV is added to the map
+  attribution.
+  Segments without a stored track are drawn as dashed straight lines.
 - `maplibre_map_hvv_ubahn.html` - the same page restricted to the U-Bahn and
   the `gtilive` source, centered on Betriebshof Barmbek, with U1-U4
   toggleable individually and a `#` toggle for the unit numbers below the
@@ -220,7 +228,8 @@ The **api** image expects, copied in at build time:
 - `fonts/` - vector-tile glyphs (only the font stacks the style actually
   uses, see the style's `text-font` entries)
 - `positron_style.json` - the MapLibre style (`{name}_style.json` naming;
-  referenced as `/api/vector/style/{name}.json`)
+  referenced as `/api/vector/style/{name}.json`); railways in tunnels are
+  drawn as thin dashed lines (`railway_tunnel`, `railway_minor_tunnel`)
 - `openrailwaymap_style.json` - style of the optional OpenRailwayMap overlay
 
 and, mounted as a volume at runtime:

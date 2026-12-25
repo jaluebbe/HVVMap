@@ -6,6 +6,7 @@ const HAMBURG_DEFAULT_ZOOM = 12;
 // Optional page overrides (window.HVV_PAGE_CONFIG): center [lon, lat], zoom, minZoom, modes,
 // ais (AIS layer, default: on pages with ferries),
 // rail (OpenRailwayMap overlay offered, default: yes),
+// aerial (LGV aerial image offered, default: yes),
 // lineToggles {mode: [{key, color, icon}]} - per-line checkboxes replacing that mode's,
 // sourceKeys - restricts the data source choices.
 const PAGE_CONFIG = window.HVV_PAGE_CONFIG || {};
@@ -330,8 +331,7 @@ function buildIconNode(icon) {
 
 // One checkbox per mode + disruption category; collapsible on narrow/short screens.
 class ModeToggleControl {
-    constructor(onModeToggle, categories, onCategoryToggle, sourceConfig, onLineToggle, extraToggles, layerToggles) {
-        this._extraToggles = extraToggles || [];
+    constructor(onModeToggle, categories, onCategoryToggle, sourceConfig, onLineToggle, layerToggles) {
         this._layerToggles = (layerToggles || []).filter(Boolean);
         this._onModeToggle = onModeToggle;
         this._onLineToggle = onLineToggle;
@@ -408,16 +408,7 @@ class ModeToggleControl {
         }
         items.appendChild(this._categoriesSection);
 
-        this._extrasSection = document.createElement('div');
-        if (this._extraToggles.length > 0) {
-            const extraDivider = document.createElement('div');
-            extraDivider.className = 'hvv-mode-control-divider';
-            this._extrasSection.appendChild(extraDivider);
-            this._extraToggles.forEach((t) => this._appendItem(this._extrasSection, t.key, t.name, t.icon || '', t.checked, t.onToggle));
-        }
-        items.appendChild(this._extrasSection);
-
-        // Optional map layers (AIS, rail overlay); hidden while there are none.
+        // Optional map layers (AIS, aerial image, rail overlay); hidden while there are none.
         this._layersSection = document.createElement('div');
         const layersDivider = document.createElement('div');
         layersDivider.className = 'hvv-mode-control-divider';
@@ -460,13 +451,6 @@ class ModeToggleControl {
     setCategoriesVisible(visible) {
         if (this._categoriesSection) {
             this._categoriesSection.style.display = visible ? '' : 'none';
-        }
-    }
-
-    // Shows the extra toggles (e.g. straight lines) only for sources that use them.
-    setExtrasVisible(visible) {
-        if (this._extrasSection) {
-            this._extrasSection.style.display = visible ? '' : 'none';
         }
     }
 
@@ -609,8 +593,6 @@ const ALL_SOURCES = [
         // departureList/sublines based, vehicles computed from the trip table.
         key: 'gtilive',
         name: 'GTI-Live',
-        // Hops without a stored track (properties.straight) get a "Luftlinien" toggle.
-        straightToggle: true,
         positionsEndpoint: '/api/hvv/gtilive/positions.geojson',
         linesEndpoint: '/api/hvv/gtilive/lines.geojson',
         stopsEndpoint: '/api/hvv/gtilive/stops.geojson',
@@ -756,10 +738,8 @@ function initHvvVehicleLayers(initialSourceKey) {
     let currentSource = SOURCES.find((s) => s.key === initialSourceKey) || SOURCES[0];
     let modeToggleControl = null;
     let railOverlayOn = false;
-    // Pages with PAGE_CONFIG.straightToggle false have no "Luftlinien" toggle
-    // and show every segment.
-    const straightToggle = PAGE_CONFIG.straightToggle !== false;
-    let showStraight = !straightToggle;
+    // PAGE_CONFIG.aerial overrides; on by default.
+    const aerialEnabled = PAGE_CONFIG.aerial ?? true;
     const pollTimers = [];
     const activeLines = new Set(Object.values(LINE_TOGGLES).flat().map((l) => l.key));
     // Last fetched lines/stops, re-filtered on line toggle.
@@ -773,11 +753,8 @@ function initHvvVehicleLayers(initialSourceKey) {
         return lineNames.some((name) => activeLines.has(baseLineName(name)));
     }
 
-    // Vehicles on a straight station-to-station segment follow the straight-line toggle.
     function markerVisible(modeKey, marker) {
-        return activeModes.has(modeKey)
-            && linesVisible(modeKey, [marker.hvvLine])
-            && (showStraight || !marker.hvvStraight);
+        return activeModes.has(modeKey) && linesVisible(modeKey, [marker.hvvLine]);
     }
 
     let labelFrame = null;
@@ -850,12 +827,6 @@ function initHvvVehicleLayers(initialSourceKey) {
         renderDisruptionLayers();
     }
 
-    function setStraightVisibility(_key, visible) {
-        showStraight = visible;
-        updateMarkerVisibility();
-        renderReferenceLayer('hvv-lines');
-    }
-
     function setCategoryVisibility(categoryKey, visible) {
         if (visible) {
             activeCategories.add(categoryKey);
@@ -897,7 +868,7 @@ function initHvvVehicleLayers(initialSourceKey) {
                 },
             });
 
-            // Hops without a stored track; only present while the straight-line toggle is on.
+            // Hops without a stored track, dashed.
             map.addLayer({
                 id: `hvv-lines-layer-${m.key}-straight`,
                 type: 'line',
@@ -1035,15 +1006,20 @@ function initHvvVehicleLayers(initialSourceKey) {
 
         // Optional AIS layer (maplibre_map_hvv_ais.js), off until switched on.
         const aisLayer = aisEnabled && typeof createHvvAisLayer === 'function' ? createHvvAisLayer(map) : null;
+        // Optional aerial image (maplibre_map_hvv_aerial.js), off until switched on.
+        const aerialLayer = aerialEnabled && typeof createHvvAerialLayer === 'function' ? createHvvAerialLayer(map) : null;
         modeToggleControl = new ModeToggleControl(
             setModeVisibility,
             DISRUPTION_CATEGORIES,
             setCategoryVisibility,
             { sources: SOURCES, initialKey: currentSource.key, onSourceChange: switchSource },
             setLineVisibility,
-            [{ key: 'straight', name: 'Luftlinien', icon: '⋯', checked: false, onToggle: setStraightVisibility }],
-            [aisLayer && { key: 'ais', name: 'AIS', icon: '/static/hvv/icons/ais.svg', checked: false,
-                onToggle: (key, checked) => aisLayer.setVisible(checked) }],
+            [
+                aisLayer && { key: 'ais', name: 'AIS', icon: '/static/hvv/icons/ais.svg', checked: false,
+                    onToggle: (key, checked) => aisLayer.setVisible(checked) },
+                aerialLayer && { key: 'aerial', name: 'Luftbild', icon: '▦', checked: false,
+                    onToggle: (key, checked) => aerialLayer.setVisible(checked) },
+            ],
         );
         map.addControl(modeToggleControl, 'top-right');
         // Optional OpenRailwayMap overlay (maplibre_map_hvv_rail.js), only if tiles are mounted.
@@ -1059,7 +1035,6 @@ function initHvvVehicleLayers(initialSourceKey) {
             });
         }
         modeToggleControl.setCategoriesVisible(!!currentSource.disruptionsEndpoint);
-        modeToggleControl.setExtrasVisible(straightToggle && !!currentSource.straightToggle);
         map.addControl(new LabelToggleControl(), 'top-right');
         if (PAGE_CONFIG.unitNumbers) {
             map.addControl(new UnitToggleControl(), 'top-right');
@@ -1092,7 +1067,6 @@ function initHvvVehicleLayers(initialSourceKey) {
                 features: data.features
                     .filter((f) => (f.properties?.modes || []).includes(m.key))
                     .filter((f) => linesVisible(m.key, f.properties?.lines))
-                    .filter((f) => showStraight || !f.properties?.straight)
                     .map((f) => ({
                         ...f,
                         properties: {
@@ -1185,7 +1159,6 @@ function initHvvVehicleLayers(initialSourceKey) {
                         });
                     }
                 }
-                entry.marker.hvvStraight = Boolean(properties.straight);
             });
             positionEntries.forEach((entry, key) => {
                 if (!seen.has(key)) {
@@ -1353,7 +1326,6 @@ function initHvvVehicleLayers(initialSourceKey) {
         clearAllData();
         currentSource = next;
         modeToggleControl.setCategoriesVisible(!!currentSource.disruptionsEndpoint);
-        modeToggleControl.setExtrasVisible(straightToggle && !!currentSource.straightToggle);
         startPolling();
     }
 
