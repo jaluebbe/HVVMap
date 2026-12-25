@@ -169,8 +169,8 @@ they're built directly from the static feed on first run.
   newest year) from zoom 15, above the basemap roads and rails, below its
   place names and the live layers. Outside Hamburg the tiles are transparent,
   so the basemap shows through. The page option `aerial` overrides, by default
-  the checkbox is offered. While visible, the LGV is added to the map
-  attribution.
+  the checkbox is offered. While visible, "Luftbild: LGV Hamburg, dl-de/by-2.0"
+  is added to the map attribution.
   Segments without a stored track are drawn as dashed straight lines.
 - `maplibre_map_hvv_ubahn.html` - the same page restricted to the U-Bahn and
   the `gtilive` source, centered on Betriebshof Barmbek, with U1-U4
