@@ -1017,7 +1017,7 @@ function initHvvVehicleLayers(initialSourceKey) {
             [
                 aisLayer && { key: 'ais', name: 'AIS', icon: '/static/hvv/icons/ais.svg', checked: false,
                     onToggle: (key, checked) => aisLayer.setVisible(checked) },
-                aerialLayer && { key: 'aerial', name: 'Luftbild', icon: '▦', checked: false,
+                aerialLayer && { key: 'aerial', name: 'Luftbild', icon: '✈️', checked: false,
                     onToggle: (key, checked) => aerialLayer.setVisible(checked) },
             ],
         );
