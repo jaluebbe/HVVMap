@@ -6,6 +6,7 @@ import sqlite3
 
 from hvv_map.gti_shapes import is_real_track, subline_hops
 from hvv_map.lines import LINE_COLORS, replacement_bus_mode
+from hvv_map.osm_active import active_tracks
 from hvv_map.stations import StationInfo
 
 # departureList's line.type.shortInfo values, mapped to our map mode keys.
@@ -102,20 +103,24 @@ def _subline_coordinates(
     return coordinates
 
 
-def _hop_runs(station_ids: tuple[str, ...], shapes_conn) -> list[tuple[bool, tuple]]:
+def _hop_runs(
+    station_ids: tuple[str, ...], shapes_conn, active: frozenset = frozenset()
+) -> list[tuple[bool | str, tuple]]:
     """Consecutive hops grouped by whether each has a real track:
     [(is_real, station ids of the run), ...]. A stored segment of just two
     points, or one with a long gap, is a straight-line fallback (typical for
     replacement buses or incomplete departureCourse tracks), so it counts as
-    straight. A hop may span skipped stops (see subline_hops)."""
-    runs: list[tuple[bool, list[str]]] = []
+    straight. A hop in `active` ((from, to) with platform-pair tracks in use)
+    is a run of its own, kind "active". A hop may span skipped stops (see
+    subline_hops)."""
+    runs: list[tuple[bool | str, list[str]]] = []
     for a, b, segment in subline_hops(shapes_conn, station_ids):
-        real = is_real_track(segment)
-        if runs and runs[-1][0] == real:
+        kind = "active" if (a, b) in active else is_real_track(segment)
+        if runs and runs[-1][0] == kind and kind != "active":
             runs[-1][1].append(b)
         else:
-            runs.append((real, [a, b]))
-    return [(real, tuple(ids)) for real, ids in runs]
+            runs.append((kind, [a, b]))
+    return [(kind, tuple(ids)) for kind, ids in runs]
 
 
 def build_lines_geojson(
@@ -126,7 +131,8 @@ def build_lines_geojson(
     """LineStrings per distinct resolved subline (station-id sequence),
     deduplicated across repeat trips on the same route, split into runs of
     hops with a stored track and runs without (properties.straight, drawn as
-    a straight station-to-station line) - see _hop_runs() and
+    a straight station-to-station line); a hop with platform-pair tracks in
+    use (osm_active.py) gets one feature per track instead - see _hop_runs() and
     _subline_coordinates(). A run is skipped only if
     that leaves fewer than two usable points - a single missing station
     doesn't drop the whole line, since a resolved segment carries its own
@@ -144,24 +150,40 @@ def build_lines_geojson(
         info["line_names"].add(entry["line"].get("name", ""))
         info["modes"].add(mode)
 
+    tracks = active_tracks(shapes_conn) if shapes_conn else {}
+    drawn: set[tuple] = set()
     features = []
     for (_line_id, station_ids), info in by_station_ids.items():
         line_names = sorted(info["line_names"])
         color = LINE_COLORS.get(line_names[0], "888888")
-        for real, run_ids in _hop_runs(station_ids, shapes_conn):
+        active = frozenset((a, b) for a, b, line in tracks if line in line_names)
+        for real, run_ids in _hop_runs(station_ids, shapes_conn, active):
+            if real == "active":
+                a, b = run_ids
+                for line in line_names:
+                    for pa, pb, coordinates in tracks.get((a, b, line), []):
+                        if (a, b, pa, pb, line) in drawn:
+                            continue
+                        drawn.add((a, b, pa, pb, line))
+                        features.append(
+                            _line_feature(coordinates, [line], info, color, True)
+                        )
+                continue
             coordinates = _subline_coordinates(run_ids, stations, shapes_conn)
             if len(coordinates) < 2:
                 continue
-            features.append(
-                {
-                    "type": "Feature",
-                    "geometry": {"type": "LineString", "coordinates": coordinates},
-                    "properties": {
-                        "lines": line_names,
-                        "modes": sorted(info["modes"]),
-                        "color": f"#{color}",
-                        "straight": not real,
-                    },
-                }
-            )
+            features.append(_line_feature(coordinates, line_names, info, color, real))
     return {"type": "FeatureCollection", "features": features}
+
+
+def _line_feature(coordinates, line_names, info, color, real) -> dict:
+    return {
+        "type": "Feature",
+        "geometry": {"type": "LineString", "coordinates": coordinates},
+        "properties": {
+            "lines": line_names,
+            "modes": sorted(info["modes"]),
+            "color": f"#{color}",
+            "straight": not real,
+        },
+    }
