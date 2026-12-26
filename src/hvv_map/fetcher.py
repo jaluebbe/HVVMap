@@ -35,6 +35,8 @@ from hvv_map.trip_positions import run_loop as run_trip_positions_loop
 from hvv_map.gti_client import GtiClient
 from hvv_map.gti_shapes import open_db as open_shapes_db
 from hvv_map.gti_shapes import run_update as run_gti_shapes_update
+from hvv_map import gti_archive
+from hvv_map.osm_tracks import refresh_in_use
 from hvv_map.lines import (
     ANNOUNCEMENT_FILTER_NAMES,
     load_sublines_cache,
@@ -51,6 +53,7 @@ LIVE_DEPARTURES_INTERVAL = 240.0  # seconds between live departure snapshots (4 
 LIVE_RETRY_SECONDS = 30.0  # retry of a live snapshot that could not be stored
 TRIP_COURSES_INTERVAL = 60.0  # seconds between trip course fetches
 GTI_SHAPES_INTERVAL = 1800.0  # seconds between subline/track updates (30 min)
+OSM_IN_USE_INTERVAL = 3600.0  # seconds between platform-in-use refreshes (1 h)
 DAILY_DEPARTURES_INTERVAL = 3600.0  # seconds between daily snapshot checks (1h)
 DAILY_DEPARTURES_RETRY = 60.0  # seconds between retries while the plan is stale
 ANNOUNCEMENTS_TTL = 7200  # seconds - generous headroom above refresh interval
@@ -121,6 +124,17 @@ def fetch_gti_shapes() -> None:
         )
 
 
+def refresh_osm_in_use() -> None:
+    archive = gti_archive.connection()
+    if archive is None:
+        return
+    conn = open_shapes_db()
+    try:
+        refresh_in_use(conn, archive)
+    finally:
+        conn.close()
+
+
 def fetch_daily_departures() -> None:
     run_daily_snapshots(gti, redis_client)
 
@@ -145,6 +159,7 @@ def main() -> None:
     last_daily_departures = 0.0
     last_trip_courses = 0.0
     last_gti_shapes = 0.0
+    last_osm_in_use = 0.0
     while True:
         cycle_start = time.time()
         try:
@@ -177,6 +192,9 @@ def main() -> None:
             elif cycle_start - last_gti_shapes >= GTI_SHAPES_INTERVAL:
                 last_gti_shapes = cycle_start
                 fetch_gti_shapes()
+            elif cycle_start - last_osm_in_use >= OSM_IN_USE_INTERVAL:
+                last_osm_in_use = cycle_start
+                refresh_osm_in_use()
         except Exception as e:  # keep the loop alive on transient API/network errors
             print(f"[hvvmap-fetcher] error: {e}", flush=True)
 

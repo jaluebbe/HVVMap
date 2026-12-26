@@ -92,6 +92,11 @@ def open_db(db_path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
         "PRIMARY KEY (from_id, to_id))"
     )
     conn.execute(
+        "CREATE TABLE IF NOT EXISTS osm_segments_in_use ("
+        "from_id TEXT, to_id TEXT, coordinates_json TEXT, trips INTEGER, "
+        "PRIMARY KEY (from_id, to_id))"
+    )
+    conn.execute(
         "CREATE TABLE IF NOT EXISTS osm_platform_segments ("
         "from_id TEXT, from_platform TEXT, to_id TEXT, to_platform TEXT, "
         "coordinates_json TEXT, "
@@ -125,16 +130,20 @@ def get_segment(
 def get_osm_segment(
     conn: sqlite3.Connection, from_id: str, to_id: str
 ) -> Coordinates | None:
-    """Track along the OSM tracks (osm_tracks.py); None without one or in a
-    database from before the osm_segments table."""
-    try:
-        row = conn.execute(
-            "SELECT coordinates_json FROM osm_segments WHERE from_id = ? AND to_id = ?",
-            (from_id, to_id),
-        ).fetchone()
-    except sqlite3.OperationalError:
-        return None
-    return json.loads(row[0]) if row else None
+    """Track along the OSM tracks (osm_tracks.py): the platform pair trains
+    currently use, else the imported default; None without one or in a
+    database from before these tables."""
+    for table in ("osm_segments_in_use", "osm_segments"):
+        try:
+            row = conn.execute(
+                f"SELECT coordinates_json FROM {table} WHERE from_id = ? AND to_id = ?",
+                (from_id, to_id),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            continue
+        if row:
+            return json.loads(row[0])
+    return None
 
 
 def platform_name(name: str | None) -> str:

@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 from hvv_map import gti_shapes, osm_tracks
@@ -136,3 +137,46 @@ def test_both_directions_take_separate_tracks():
     tracks = osm_tracks.station_pair_tracks(data)
     assert tracks[("A", "B")] == [[0, south], [0.01, south]]
     assert tracks[("B", "A")] == [[0.01, north], [0, north]]
+
+
+def course(*stops):
+    """departureCourse response over (station, platform) stops."""
+    return {
+        "courseElements": [
+            {
+                "fromStation": {"id": a},
+                "toStation": {"id": b},
+                "fromPlatform": pa,
+                "toPlatform": pb,
+            }
+            for (a, pa), (b, pb) in zip(stops, stops[1:])
+        ]
+    }
+
+
+def test_platforms_in_use_win_over_the_default():
+    from datetime import date
+
+    from hvv_map import gti_archive
+
+    conn = gti_shapes.open_db(":memory:")
+    osm_tracks.import_tracks(conn, DATA)
+    archive = gti_archive.connect(":memory:")
+
+    def add(service_id, response):
+        archive.execute(
+            "INSERT INTO courses (operating_day, line_key, service_id, request,"
+            " response, response_hash, first_fetched_at, last_updated_at,"
+            " last_changed_at) VALUES (?, 'U1', ?, '{}', ?, '', '', '', '')",
+            (date.today().isoformat(), service_id, json.dumps(response)),
+        )
+
+    for i in range(osm_tracks.MIN_TRIPS):
+        add(i, course(("A", "Gleis 2"), ("B", "1")))
+    add(99, course(("A", "Gleis 1"), ("B", "Gleis 1")))
+    assert osm_tracks.refresh_in_use(conn, archive) == 1
+    assert gti_shapes.get_osm_segment(conn, "A", "B") == [[0, 0], [0.5, 1], [1, 0]]
+    # too few trips: the default stays
+    archive.execute("DELETE FROM courses WHERE service_id > 0")
+    assert osm_tracks.refresh_in_use(conn, archive) == 0
+    assert gti_shapes.get_osm_segment(conn, "A", "B") == [[0, 0], [1, 0]]
