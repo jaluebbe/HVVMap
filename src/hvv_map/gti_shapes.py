@@ -92,6 +92,17 @@ def open_db(db_path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
         "PRIMARY KEY (from_id, to_id))"
     )
     conn.execute(
+        "CREATE TABLE IF NOT EXISTS osm_platform_segments ("
+        "from_id TEXT, from_platform TEXT, to_id TEXT, to_platform TEXT, "
+        "coordinates_json TEXT, "
+        "PRIMARY KEY (from_id, from_platform, to_id, to_platform))"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS osm_platforms ("
+        "station_id TEXT, platform TEXT, lon REAL, lat REAL, "
+        "PRIMARY KEY (station_id, platform))"
+    )
+    conn.execute(
         "CREATE TABLE IF NOT EXISTS variant_sublines ("
         "variant_key TEXT PRIMARY KEY, subline_json TEXT, resolved_at INTEGER)"
     )
@@ -124,6 +135,49 @@ def get_osm_segment(
     except sqlite3.OperationalError:
         return None
     return json.loads(row[0]) if row else None
+
+
+def platform_name(name: str | None) -> str:
+    """GTI names a platform "Gleis 1", at a few stations also just "1"."""
+    return f"Gleis {name}" if name and name.isdigit() else name or ""
+
+
+def get_osm_platform_segment(
+    conn: sqlite3.Connection,
+    from_id: str,
+    from_platform: str | None,
+    to_id: str,
+    to_platform: str | None,
+) -> Coordinates | None:
+    """OSM track of one platform pair (osm_tracks.py), e.g. a turnback over
+    the crossover a train actually takes; None if unknown."""
+    if not from_platform or not to_platform:
+        return None
+    try:
+        row = conn.execute(
+            "SELECT coordinates_json FROM osm_platform_segments WHERE from_id = ?"
+            " AND from_platform = ? AND to_id = ? AND to_platform = ?",
+            (from_id, platform_name(from_platform), to_id, platform_name(to_platform)),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return json.loads(row[0]) if row else None
+
+
+def get_osm_platform(
+    conn: sqlite3.Connection, station_id: str, platform: str | None
+) -> tuple[float, float] | None:
+    """Stop point of a platform on its OSM track (lon, lat), if imported."""
+    if not platform:
+        return None
+    try:
+        row = conn.execute(
+            "SELECT lon, lat FROM osm_platforms WHERE station_id = ? AND platform = ?",
+            (station_id, platform_name(platform)),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return (row[0], row[1]) if row else None
 
 
 def get_track(conn: sqlite3.Connection, from_id: str, to_id: str) -> Coordinates | None:

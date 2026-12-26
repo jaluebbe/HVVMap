@@ -15,7 +15,12 @@ from hvv_map.departures_live import REDIS_LIVE_KEY
 from hvv_map.departures_tree import parse_anchor
 from hvv_map.geometry import cumulative_distances, point_at_distance
 from hvv_map.gti_shapes import open_db as open_shapes_db
-from hvv_map.gti_shapes import is_real_track, subline_hops
+from hvv_map.gti_shapes import (
+    get_osm_platform,
+    get_osm_platform_segment,
+    is_real_track,
+    subline_hops,
+)
 from hvv_map.gtilive_geojson import _subline_coordinates
 from hvv_map.lines import replacement_bus_mode
 from hvv_map.redis_client import get_redis_client
@@ -54,11 +59,23 @@ ERROR_LOG_INTERVAL = 60.0  # seconds before an identical error is logged again
 RELOAD_INTERVAL = 10.0  # seconds between checks for new source data
 
 
-def _track(start, end, stations, shapes_conn, cache):
+def _track(start, end, stations, shapes_conn, cache, platforms=(None, None)):
     """(points, cumulative distances, straight) of a segment, memoized in
-    `cache`; straight = no stored track, just the line between stations."""
-    key = (start, end)
+    `cache`; straight = no stored track, just the line between stations. The
+    OSM track of the platform pair wins, e.g. a turnback over a crossover."""
+    key = (start, end, *platforms)
     if key not in cache:
+        own = (
+            get_osm_platform_segment(
+                shapes_conn, start, platforms[0], end, platforms[1]
+            )
+            if shapes_conn
+            else None
+        )
+        if own:
+            points = [tuple(c) for c in own]
+            cache[key] = (points, cumulative_distances(points), False)
+            return cache[key]
         coordinates = _subline_coordinates((start, end), stations, shapes_conn)
         points = [tuple(c) for c in coordinates]
         if len(points) < 2:
@@ -76,12 +93,22 @@ def _coordinates(
     stations: dict[str, StationInfo],
     shapes_conn: sqlite3.Connection | None,
     cache: dict,
+    platforms: list[str | None] | None = None,
 ) -> tuple[tuple[float, float], bool] | None:
-    """(point, straight): the station at a stop, a point on the segment's
-    track between stops. A stop missing from `stations` (e.g. a platform id)
-    is placed at the end of the stored track leading to it."""
+    """(point, straight): the platform's OSM stop point or the station at a
+    stop, a point on the segment's track between stops. A stop missing from
+    `stations` (e.g. a platform id) is placed at the end of the stored track
+    leading to it. platforms: per stop, parallel to ids, if known."""
+    platforms = platforms or [None] * len(ids)
     if position.state == AT_STOP:
         index = position.index
+        stop = (
+            get_osm_platform(shapes_conn, ids[index], platforms[index])
+            if shapes_conn and ids[index]
+            else None
+        )
+        if stop:
+            return stop, False
         station = stations.get(ids[index] or "")
         if station:
             return (station.lon, station.lat), False
@@ -97,7 +124,8 @@ def _coordinates(
     start, end = ids[position.index], ids[position.end_index]
     if not start or not end:
         return None
-    track = _track(start, end, stations, shapes_conn, cache)
+    pair = (platforms[position.index], platforms[position.end_index])
+    track = _track(start, end, stations, shapes_conn, cache, pair)
     if track is None:
         return None
     points, distances, straight = track
@@ -628,8 +656,8 @@ def _block_following(
             ):
                 ahead = f
                 continue
-            _, _, hold, ids = blocks[id(f)]
-            placed = _coordinates(hold, ids, stations, shapes_conn, cache)
+            _, _, hold, ids, plats = blocks[id(f)]
+            placed = _coordinates(hold, ids, stations, shapes_conn, cache, plats)
             if not placed:
                 continue
             f["geometry"]["coordinates"] = list(placed[0])
@@ -663,7 +691,8 @@ def build_positions(
         position = locate(stops, now, ferry)
         if position and position.state in (AT_STOP, BETWEEN):
             ids = [s["station_id"] for s in row["stops"]]
-            placed = _coordinates(position, ids, stations, shapes_conn, cache)
+            plats = [s.get("platform") for s in row["stops"]]
+            placed = _coordinates(position, ids, stations, shapes_conn, cache, plats)
             if placed:
                 point, straight = placed
                 delay = row["stops"][position.index]["delay"]
@@ -690,7 +719,7 @@ def build_positions(
                 features.append(feature)
                 times = timeline(apply_delay(timed_stops(stops)), ferry)
                 if block := _block(row, position, times):
-                    blocks[id(feature)] = (*block, ids)
+                    blocks[id(feature)] = (*block, ids, plats)
                 names = [s["station"] for s in row["stops"]]
                 if found := _in_section(names, position):
                     sec, way, entry = found
