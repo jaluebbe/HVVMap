@@ -42,6 +42,7 @@ Supporting modules (all under `src/hvv_map/`):
 | `gtfs_schedule.py` | parses a static GTFS feed into an in-memory schedule |
 | `gtfs_tracks.py` | cuts rail hops without a GTI track from the GTFS shapes |
 | `osm_tracks.py` | imports the OSM tracks of the transitfeeds-de track build; they win over GTI segments |
+| `osm_active.py` | OSM platform-pair tracks trains currently run on, for the lines layer |
 
 ## Development
 
@@ -257,9 +258,12 @@ and `osm_platforms` with the stop point of each platform. Lines use the OSM
 track of a hop before the GTI segment. Vehicle positions use the track of the
 trip's platform pair first, so a train turning back over a crossover or taking
 a special route follows it, and a stopped train stands at the platform centre
-on its track. Every hour the fetcher counts the platform pairs of the archived
-GTI courses of the last two days (`osm_segments_in_use`); lines then follow the
-platforms trains actually use, e.g. around a closed platform. GTI keeps collecting its own segments. Each import replaces the previous one. Geometry © OpenStreetMap
+on its track. The lines layer draws, where trains ran on them, the
+platform-pair tracks themselves (one per direction, so double track shows
+twice): every 5 minutes the fetcher takes from the archived GTI departures
+and courses the tracks each line used in the last 2 hours, else in the last
+5 hours (`osm_active.py`, table `osm_active_tracks`); without any, the
+station-pair track. GTI keeps collecting its own segments. Each import replaces the previous one. Geometry © OpenStreetMap
 contributors (ODbL).
 
 All images read `REDIS_HOST`/`REDIS_DB` (default `127.0.0.1`/`0`); only the

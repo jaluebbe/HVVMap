@@ -6,13 +6,11 @@ for positions.
   track one per direction, not a crossover variant), for lines and trips
   without platforms.
 - osm_platform_segments: every track per platform pair, special routes
-  (e.g. Moorkamp curve) included, for vehicle positions.
-- osm_segments_in_use: per station pair and direction the platform pair
-  most trips of the last days used (GTI courses in the archive), refreshed
-  by the fetcher; wins over osm_segments, so the lines layer follows
-  platform changes (e.g. a closed platform) and stays continuous through
-  stations with more than two platforms.
+  (e.g. Moorkamp curve) included, for vehicle positions and the lines
+  layer.
 - osm_platforms: the stop point of each platform on its OSM track.
+
+Which platform-pair tracks the lines layer draws: osm_active.py.
 
 Tracks the build flags as reversal or detour are skipped. Each import
 replaces the previous one.
@@ -26,13 +24,10 @@ import argparse
 import json
 import math
 import sqlite3
-from collections import Counter
-from datetime import date, timedelta
 from pathlib import Path
 
-from hvv_map import gti_archive
-from hvv_map.gti_shapes import open_db, platform_name
-from hvv_map.trip_courses import parse_course
+from hvv_map import gti_archive, osm_active
+from hvv_map.gti_shapes import open_db
 
 BAD_ISSUES = {"reversal", "detour"}
 
@@ -175,68 +170,6 @@ def import_tracks(conn: sqlite3.Connection, data: dict) -> int:
     return len(tracks)
 
 
-USAGE_DAYS = 2  # operating days of courses counted
-MIN_TRIPS = 3  # fewer trips over a platform pair: keep the default track
-
-
-def platform_usage(archive: sqlite3.Connection, stations: set[str]) -> Counter:
-    """Trips per (from_id, from_platform, to_id, to_platform) between
-    neighbouring stops of the archived courses of the last USAGE_DAYS."""
-    since = (date.today() - timedelta(days=USAGE_DAYS - 1)).isoformat()
-    usage: Counter = Counter()
-    rows = archive.execute(
-        "SELECT response FROM courses WHERE operating_day >= ?", (since,)
-    )
-    for (response,) in rows:
-        try:
-            stops = parse_course(json.loads(response)) or []
-        except (ValueError, TypeError, AttributeError):
-            continue
-        for a, b in zip(stops, stops[1:]):
-            if (
-                a["id"] in stations
-                and b["id"] in stations
-                and a["platform"]
-                and b["platform"]
-                and not a["cancelled"]
-                and not b["cancelled"]
-            ):
-                usage[
-                    (
-                        a["id"],
-                        platform_name(a["platform"]),
-                        b["id"],
-                        platform_name(b["platform"]),
-                    )
-                ] += 1
-    return usage
-
-
-def refresh_in_use(conn: sqlite3.Connection, archive: sqlite3.Connection) -> int:
-    """Rebuild osm_segments_in_use from the archive; number of station pairs."""
-    tracks = {
-        (a, pa, b, pb): coords
-        for a, pa, b, pb, coords in conn.execute(
-            "SELECT from_id, from_platform, to_id, to_platform, coordinates_json"
-            " FROM osm_platform_segments WHERE from_id != to_id"
-        )
-    }
-    stations = {k[0] for k in tracks} | {k[2] for k in tracks}
-    best: dict[tuple[str, str], tuple[int, str]] = {}
-    for key, trips in platform_usage(archive, stations).items():
-        if key in tracks and trips >= MIN_TRIPS:
-            pair = (key[0], key[2])
-            if pair not in best or trips > best[pair][0]:
-                best[pair] = (trips, tracks[key])
-    with conn:
-        conn.execute("DELETE FROM osm_segments_in_use")
-        conn.executemany(
-            "INSERT INTO osm_segments_in_use VALUES (?, ?, ?, ?)",
-            [(a, b, coords, trips) for (a, b), (trips, coords) in best.items()],
-        )
-    return len(best)
-
-
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -253,7 +186,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     archive = gti_archive.connection()
     if archive is not None:
-        print(f"{refresh_in_use(conn, archive)} station pairs by platforms in use")
+        print(f"{osm_active.refresh(conn, archive)} platform-pair tracks in use")
 
 
 if __name__ == "__main__":
