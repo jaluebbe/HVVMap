@@ -2,9 +2,9 @@
 into gti_shapes.db; they win over the GTI segments wherever drawn or used
 for positions.
 
-- osm_segments: one track per station pair, the shortest regular one (the
-  through track, not a crossover variant), for lines and trips without
-  platforms.
+- osm_segments: one regular track per station pair and direction (on double
+  track one per direction, not a crossover variant), for lines and trips
+  without platforms.
 - osm_platform_segments: every track per platform pair, special routes
   (e.g. Moorkamp curve) included, for vehicle positions.
 - osm_platforms: the stop point of each platform on its OSM track.
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sqlite3
 from pathlib import Path
 
@@ -44,16 +45,69 @@ def usable_tracks(data: dict) -> list[dict]:
     ]
 
 
+# Of two direction combinations, separated tracks win if they lie this much
+# further apart; otherwise the shorter pair wins.
+SEPARATION_MARGIN_M = 1.0
+
+
+def _xy(lon: float, lat: float) -> tuple[float, float]:
+    return lon * 111320 * math.cos(math.radians(lat)), lat * 110540
+
+
+def _point_line_distance(p, line) -> float:
+    best = math.inf
+    for a, b in zip(line, line[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length2 = dx * dx + dy * dy
+        t = 0.0 if not length2 else ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2
+        t = max(0.0, min(1.0, t))
+        best = min(best, math.dist(p, (a[0] + t * dx, a[1] + t * dy)))
+    return best
+
+
+def _median_distance(points: list, line: list) -> float:
+    d = sorted(_point_line_distance(p, line) for p in points)
+    return d[len(d) // 2]
+
+
+def separation(one: list, other: list) -> float:
+    """How far apart two tracks lie (m): mean of the median distances of each
+    track's points to the other track."""
+    a = [_xy(*c) for c in one]
+    b = [_xy(*c) for c in other]
+    return (_median_distance(a, b) + _median_distance(b, a)) / 2
+
+
 def station_pair_tracks(data: dict) -> dict[tuple[str, str], list]:
-    """(from_id, to_id) -> coordinates of the shortest usable track."""
-    best: dict[tuple[str, str], dict] = {}
+    """(from_id, to_id) -> coordinates, one regular track per direction. Where
+    both directions exist, the two tracks lying furthest apart are taken
+    (double track: one per direction, no crossover variant), else the
+    shortest."""
+    options: dict[tuple[str, str], list[dict]] = {}
     for t in usable_tracks(data):
-        if t.get("special"):
+        if not t.get("special"):
+            options.setdefault((t["from_station_id"], t["to_station_id"]), []).append(t)
+    chosen: dict[tuple[str, str], dict] = {}
+    for (a, b), forward in options.items():
+        if (a, b) in chosen:
             continue
-        key = (t["from_station_id"], t["to_station_id"])
-        if key not in best or t["length_m"] < best[key]["length_m"]:
-            best[key] = t
-    return {key: t["coordinates"] for key, t in best.items()}
+        backward = options.get((b, a))
+        if not backward:
+            chosen[(a, b)] = min(forward, key=lambda t: t["length_m"])
+            continue
+        pairs = [(f, r) for f in forward for r in backward]
+        widest = max(separation(f["coordinates"], r["coordinates"]) for f, r in pairs)
+        f, r = min(
+            (
+                (f, r)
+                for f, r in pairs
+                if separation(f["coordinates"], r["coordinates"])
+                >= widest - SEPARATION_MARGIN_M
+            ),
+            key=lambda fr: fr[0]["length_m"] + fr[1]["length_m"],
+        )
+        chosen[(a, b)], chosen[(b, a)] = f, r
+    return {key: t["coordinates"] for key, t in chosen.items()}
 
 
 def import_tracks(conn: sqlite3.Connection, data: dict) -> int:
