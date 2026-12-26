@@ -4,7 +4,7 @@ data (see departures.py) and the stored sublines.
 
 import sqlite3
 
-from hvv_map.gti_shapes import is_real_track, subline_hops
+from hvv_map.gti_shapes import is_real_track, osm_platforms, subline_hops
 from hvv_map.lines import LINE_COLORS, replacement_bus_mode
 from hvv_map.osm_active import active_tracks
 from hvv_map.stations import StationInfo
@@ -29,16 +29,22 @@ def mode_for_line(line: dict) -> str:
     return _SHORT_INFO_MODE.get(short_info, "")
 
 
-def build_stops_geojson(by_service: dict, stations: dict[str, StationInfo]) -> dict:
+def build_stops_geojson(
+    by_service: dict, stations: dict[str, StationInfo], shapes_conn=None
+) -> dict:
     """One Point feature per station on a resolved subline match (see
-    departures.match_sublines), with the modes and line names seen there."""
+    departures.match_sublines), with the modes and line names seen there.
+    With shapes_conn also one feature (kind "platform") per OSM platform
+    stop point of such a station, labelled with the GTI platform name."""
     modes_by_station: dict[str, set[str]] = {}
     lines_by_station: dict[str, set[str]] = {}
+    mode_by_line: dict[str, str] = {}
     for entry in by_service.values():
         subline = entry.get("subline")
         mode = mode_for_line(entry["line"])
         if not subline or not mode:
             continue
+        mode_by_line[entry["line"]["name"]] = mode
         for stop in subline:
             modes_by_station.setdefault(stop["id"], set()).add(mode)
             lines_by_station.setdefault(stop["id"], set()).add(entry["line"]["name"])
@@ -68,7 +74,35 @@ def build_stops_geojson(by_service: dict, stations: dict[str, StationInfo]) -> d
                 },
             }
         )
+    if shapes_conn is not None:
+        features += _platform_features(shapes_conn, modes_by_station, mode_by_line)
     return {"type": "FeatureCollection", "features": features}
+
+
+def _platform_features(shapes_conn, modes_by_station, mode_by_line) -> list[dict]:
+    features, seen = [], set()
+    for station_id, platform, lon, lat, lines in osm_platforms(shapes_conn):
+        served = [n for n in lines if n in mode_by_line]
+        modes = {mode_by_line[n] for n in served}
+        modes &= modes_by_station.get(station_id, set())
+        label = platform.replace("Gleis ", "Gl. ")
+        point = (round(lon, 6), round(lat, 6))
+        if not modes or (point, label) in seen:
+            continue
+        seen.add((point, label))
+        features.append(
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [lon, lat]},
+                "properties": {
+                    "kind": "platform",
+                    "label": label,
+                    "modes": sorted(modes),
+                    "lines": served,
+                },
+            }
+        )
+    return features
 
 
 def _subline_coordinates(

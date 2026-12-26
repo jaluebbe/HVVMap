@@ -254,7 +254,8 @@ one track per platform pair along the OSM tracks, so far U-Bahn) is imported wit
 `python -m hvv_map.osm_tracks /code/data/tracks.json` into the table
 `gti_shapes.db`: `osm_segments` per station pair (one regular track per
 direction, for lines), `osm_platform_segments` per platform pair (special routes included)
-and `osm_platforms` with the stop point of each platform. Lines use the OSM
+and `osm_platforms` with the stop point of each platform (shown from zoom 16
+with the GTI platform name, e.g. "Gl. 1"). Lines use the OSM
 track of a hop before the GTI segment. Vehicle positions use the track of the
 trip's platform pair first, so a train turning back over a crossover or taking
 a special route follows it, and a stopped train stands at the platform centre

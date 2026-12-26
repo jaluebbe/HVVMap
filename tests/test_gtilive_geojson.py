@@ -254,3 +254,59 @@ def test_build_lines_geojson_falls_back_to_straight_line_when_unresolved(tmp_pat
     by_service = {"1": _entry("U1", "U", SUBLINE)}
     feature = build_lines_geojson(by_service, STATIONS, conn)["features"][0]
     assert feature["geometry"]["coordinates"] == [[10.1, 53.7], [10.15, 53.68]]
+
+
+def test_build_stops_geojson_adds_platforms_of_served_stations():
+    from hvv_map import gti_shapes, osm_tracks
+
+    conn = gti_shapes.open_db(":memory:")
+    osm_tracks.import_tracks(
+        conn,
+        {
+            "tracks": [
+                {
+                    "from_station_id": "Master:1",
+                    "from_platform": "Gleis 1",
+                    "to_station_id": "Master:2",
+                    "to_platform": "Gleis 2",
+                    "coordinates": [[10.0, 53.5], [10.001, 53.5]],
+                    "length_m": 66,
+                    "special": False,
+                    "lines": ["U1"],
+                }
+            ],
+            "platforms": [
+                {
+                    "station_id": "Master:1",
+                    "platform": "Gleis 1",
+                    "lon": 10.0,
+                    "lat": 53.5,
+                },
+                {
+                    "station_id": "Master:2",
+                    "platform": "Gleis 2",
+                    "lon": 10.001,
+                    "lat": 53.5,
+                },
+                {
+                    "station_id": "Master:9",
+                    "platform": "Gleis 1",
+                    "lon": 9.0,
+                    "lat": 53.0,
+                },
+            ],
+            "issues": [],
+        },
+    )
+    entry = {
+        "line": {"id": "U1", "name": "U1", "type": {"shortInfo": "U"}},
+        "subline": [{"id": "Master:1"}, {"id": "Master:2"}],
+    }
+    features = build_stops_geojson({"1": entry}, STATIONS, conn)["features"]
+    platforms = [
+        f["properties"] for f in features if f["properties"].get("kind") == "platform"
+    ]
+    assert platforms == [
+        {"kind": "platform", "label": "Gl. 1", "modes": ["U"], "lines": ["U1"]},
+        {"kind": "platform", "label": "Gl. 2", "modes": ["U"], "lines": ["U1"]},
+    ]

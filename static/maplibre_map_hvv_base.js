@@ -279,6 +279,10 @@ const DISRUPTIONS_POLL_INTERVAL_MS = 60_000;
 
 const EMPTY_FEATURE_COLLECTION = { type: 'FeatureCollection', features: [] };
 
+// Stops data holds stations and platform stop points (kind "platform").
+const IS_PLATFORM = ['==', ['get', 'kind'], 'platform'];
+const IS_STATION = ['!', IS_PLATFORM];
+const PLATFORM_MINZOOM = 16;
 // Shared by hvv-stops-layer-* and hvv-disruptions-layer-* so both circle kinds match in size.
 const STOP_MARKER_RADIUS = 2;
 
@@ -805,6 +809,8 @@ function initHvvVehicleLayers(initialSourceKey) {
         map.setLayoutProperty(`hvv-lines-layer-${modeKey}-straight`, 'visibility', lineVisibility);
         map.setLayoutProperty(`hvv-stops-layer-${modeKey}`, 'visibility', visibility);
         map.setLayoutProperty(`hvv-stops-labels-${modeKey}`, 'visibility', visibility);
+        map.setLayoutProperty(`hvv-platforms-layer-${modeKey}`, 'visibility', visibility);
+        map.setLayoutProperty(`hvv-platforms-labels-${modeKey}`, 'visibility', visibility);
         positionMarkersByMode[modeKey].forEach((marker) => {
             marker.getElement().style.display = markerVisible(modeKey, marker) ? '' : 'none';
         });
@@ -887,6 +893,7 @@ function initHvvVehicleLayers(initialSourceKey) {
                 id: `hvv-stops-layer-${m.key}`,
                 type: 'circle',
                 source: `hvv-stops-${m.key}`,
+                filter: IS_STATION,
                 paint: {
                     'circle-radius': STOP_MARKER_RADIUS,
                     'circle-color': '#ffffff',
@@ -918,12 +925,51 @@ function initHvvVehicleLayers(initialSourceKey) {
         });
 
         LAYER_MODES.forEach(function(m) {
+            // Platform stop points (OSM) with the GTI platform name, below the
+            // station labels so those win where both don't fit.
+            map.addLayer({
+                id: `hvv-platforms-layer-${m.key}`,
+                type: 'circle',
+                source: `hvv-stops-${m.key}`,
+                minzoom: PLATFORM_MINZOOM,
+                filter: IS_PLATFORM,
+                paint: {
+                    'circle-radius': 3,
+                    'circle-color': '#ffffff',
+                    'circle-stroke-color': '#444444',
+                    'circle-stroke-width': 1,
+                },
+            });
+            map.addLayer({
+                id: `hvv-platforms-labels-${m.key}`,
+                type: 'symbol',
+                source: `hvv-stops-${m.key}`,
+                minzoom: PLATFORM_MINZOOM,
+                filter: IS_PLATFORM,
+                layout: {
+                    'text-field': ['get', 'label'],
+                    'text-font': ['KlokanTech Noto Sans Regular'],
+                    'text-size': 11,
+                    'text-anchor': 'left',
+                    'text-offset': [0.7, 0],
+                    'text-allow-overlap': false,
+                },
+                paint: {
+                    'text-color': '#111111',
+                    'text-halo-color': '#ffffff',
+                    'text-halo-width': 2,
+                },
+            });
+        });
+
+        LAYER_MODES.forEach(function(m) {
             // Our own station/pier name labels, from our own stops data.
             map.addLayer({
                 id: `hvv-stops-labels-${m.key}`,
                 type: 'symbol',
                 source: `hvv-stops-${m.key}`,
                 minzoom: 8.5,
+                filter: IS_STATION,
                 layout: {
                     'text-field': ['get', 'name'],
                     'text-font': ['KlokanTech Noto Sans Bold'],

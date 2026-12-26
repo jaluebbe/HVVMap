@@ -8,7 +8,8 @@ for positions.
 - osm_platform_segments: every track per platform pair, special routes
   (e.g. Moorkamp curve) included, for vehicle positions and the lines
   layer.
-- osm_platforms: the stop point of each platform on its OSM track.
+- osm_platforms: the stop point of each platform on its OSM track and the
+  lines of its tracks, for vehicle positions and platform labels.
 
 Which platform-pair tracks the lines layer draws: osm_active.py.
 
@@ -159,11 +160,22 @@ def import_tracks(conn: sqlite3.Connection, data: dict) -> int:
                 for t in usable_tracks(data)
             ],
         )
+        lines: dict[tuple[str, str], set[str]] = {}
+        for t in usable_tracks(data):
+            for end in ("from", "to"):
+                key = (t[f"{end}_station_id"], t[f"{end}_platform"])
+                lines.setdefault(key, set()).update(t.get("lines") or [])
         conn.execute("DELETE FROM osm_platforms")
         conn.executemany(
-            "INSERT OR REPLACE INTO osm_platforms VALUES (?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO osm_platforms VALUES (?, ?, ?, ?, ?)",
             [
-                (p["station_id"], p["platform"], p["lon"], p["lat"])
+                (
+                    p["station_id"],
+                    p["platform"],
+                    p["lon"],
+                    p["lat"],
+                    json.dumps(sorted(lines.get((p["station_id"], p["platform"]), ()))),
+                )
                 for p in data.get("platforms", [])
             ],
         )

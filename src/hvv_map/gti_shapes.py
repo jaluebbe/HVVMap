@@ -105,9 +105,12 @@ def open_db(db_path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
     )
     conn.execute(
         "CREATE TABLE IF NOT EXISTS osm_platforms ("
-        "station_id TEXT, platform TEXT, lon REAL, lat REAL, "
+        "station_id TEXT, platform TEXT, lon REAL, lat REAL, lines_json TEXT, "
         "PRIMARY KEY (station_id, platform))"
     )
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(osm_platforms)")}
+    if "lines_json" not in columns:
+        conn.execute("ALTER TABLE osm_platforms ADD COLUMN lines_json TEXT")
     conn.execute(
         "CREATE TABLE IF NOT EXISTS variant_sublines ("
         "variant_key TEXT PRIMARY KEY, subline_json TEXT, resolved_at INTEGER)"
@@ -146,6 +149,21 @@ def get_osm_segment(
 def platform_name(name: str | None) -> str:
     """GTI names a platform "Gleis 1", at a few stations also just "1"."""
     return f"Gleis {name}" if name and name.isdigit() else name or ""
+
+
+def osm_platforms(conn: sqlite3.Connection) -> list[tuple]:
+    """[(station_id, platform, lon, lat, lines)]; empty in a database from
+    before the lines_json column."""
+    try:
+        rows = conn.execute(
+            "SELECT station_id, platform, lon, lat, lines_json FROM osm_platforms"
+            " ORDER BY station_id, platform"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [
+        (s, p, lon, lat, json.loads(lines or "[]")) for s, p, lon, lat, lines in rows
+    ]
 
 
 def get_osm_platform_segment(

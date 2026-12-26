@@ -540,7 +540,9 @@ def _by_service_with_derived() -> dict:
 
 def _build_gtilive_stops() -> dict:
     stations = by_id(load_stations(_redis_client))
-    return build_gtilive_stops_geojson(_by_service_with_derived(), stations)
+    return build_gtilive_stops_geojson(
+        _by_service_with_derived(), stations, _get_gti_shapes_connection()
+    )
 
 
 def _build_gtilive_lines() -> dict:
