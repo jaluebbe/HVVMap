@@ -87,6 +87,11 @@ def open_db(db_path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
         "dep_time TEXT, result TEXT, segments INTEGER, delays_json TEXT)"
     )
     conn.execute(
+        "CREATE TABLE IF NOT EXISTS osm_segments ("
+        "from_id TEXT, to_id TEXT, coordinates_json TEXT, "
+        "PRIMARY KEY (from_id, to_id))"
+    )
+    conn.execute(
         "CREATE TABLE IF NOT EXISTS variant_sublines ("
         "variant_key TEXT PRIMARY KEY, subline_json TEXT, resolved_at INTEGER)"
     )
@@ -106,6 +111,26 @@ def get_segment(
     return json.loads(row[0]) if row else None
 
 
+def get_osm_segment(
+    conn: sqlite3.Connection, from_id: str, to_id: str
+) -> Coordinates | None:
+    """Track along the OSM tracks (osm_tracks.py); None without one or in a
+    database from before the osm_segments table."""
+    try:
+        row = conn.execute(
+            "SELECT coordinates_json FROM osm_segments WHERE from_id = ? AND to_id = ?",
+            (from_id, to_id),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return json.loads(row[0]) if row else None
+
+
+def get_track(conn: sqlite3.Connection, from_id: str, to_id: str) -> Coordinates | None:
+    """OSM track of a hop if imported, else the GTI segment."""
+    return get_osm_segment(conn, from_id, to_id) or get_segment(conn, from_id, to_id)
+
+
 EXTRA_COURSE_TRIES = 3  # further trips per subline while hops lack a segment
 
 
@@ -113,26 +138,26 @@ def subline_hops(
     conn: sqlite3.Connection | None, station_ids: tuple[str, ...]
 ) -> list[tuple[str, str, Coordinates | None]]:
     """(from_id, to_id, coordinates) per hop of a subline; coordinates is None
-    where no track is stored. A hop without its own segment reuses the
-    opposite direction's track (reversed) if known, else one that
-    spans it when trips skip the declared intermediate stop(s) (e.g. a
-    variant with an extra, rarely served pier), so from_id/to_id may then
-    be further apart than neighbours (e.g. a replacement bus that skips most
-    stops of the rail line)."""
+    where no track is stored. OSM tracks win over GTI segments. A hop without
+    its own segment reuses the opposite direction's track (reversed) if
+    known, else one that spans it when trips skip the declared intermediate
+    stop(s) (e.g. a variant with an extra, rarely served pier), so
+    from_id/to_id may then be further apart than neighbours (e.g. a
+    replacement bus that skips most stops of the rail line)."""
     hops: list[tuple[str, str, Coordinates | None]] = []
     i = 0
     while i < len(station_ids) - 1:
         a, b = station_ids[i], station_ids[i + 1]
-        segment = get_segment(conn, a, b) if conn else None
+        segment = get_track(conn, a, b) if conn else None
         if segment is None and conn:
-            opposite = get_segment(conn, b, a)
+            opposite = get_track(conn, b, a)
             segment = opposite[::-1] if opposite else None
         end = i + 1
         if segment is None and conn:
             for j in range(i + 2, len(station_ids)):
-                spanning = get_segment(conn, a, station_ids[j])
+                spanning = get_track(conn, a, station_ids[j])
                 if spanning is None:
-                    opposite = get_segment(conn, station_ids[j], a)
+                    opposite = get_track(conn, station_ids[j], a)
                     spanning = opposite[::-1] if opposite else None
                 if spanning is not None:
                     segment, b, end = spanning, station_ids[j], j

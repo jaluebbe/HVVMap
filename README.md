@@ -41,6 +41,7 @@ Supporting modules (all under `src/hvv_map/`):
 | `ais.py` | HADAG ferry positions from the Open Waters AIS API (`hvv:ais:hadag`), independent of the GTI data |
 | `gtfs_schedule.py` | parses a static GTFS feed into an in-memory schedule |
 | `gtfs_tracks.py` | cuts rail hops without a GTI track from the GTFS shapes |
+| `osm_tracks.py` | imports the OSM tracks of the transitfeeds-de track build; they win over GTI segments |
 
 ## Development
 
@@ -245,6 +246,16 @@ and, mounted as a volume at runtime:
 The **fetcher** image reads a static GTFS feed (unzipped, read-only mount at
 `GTFS_DIR`) if it is there: rail hops GTI delivers no track for are then cut from the GTFS
 shapes (`gtfs_tracks.py`). Without a feed this step is skipped.
+
+OSM tracks (optional): `tracks.json` of the track build in
+[transitfeeds-de](https://github.com/jaluebbe/transitfeeds-de) (`tracks/build.sh`,
+one track per platform pair along the OSM tracks, so far U-Bahn) is imported with
+`python -m hvv_map.osm_tracks /code/data/tracks.json` into the table
+`osm_segments` of `gti_shapes.db`: per station pair the shortest regular track,
+without special routes and tracks the build flags. Lines and vehicle positions
+then use the OSM track of a hop before the GTI segment; GTI keeps collecting its
+own segments. Each import replaces the previous one. Geometry © OpenStreetMap
+contributors (ODbL).
 
 All images read `REDIS_HOST`/`REDIS_DB` (default `127.0.0.1`/`0`); only the
 GTI fetcher needs `GTI_USER`/`GTI_HMAC_SECRET`, and `AIS_TOKEN` (personal token
