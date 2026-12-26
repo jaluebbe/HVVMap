@@ -251,10 +251,13 @@ OSM tracks (optional): `tracks.json` of the track build in
 [transitfeeds-de](https://github.com/jaluebbe/transitfeeds-de) (`tracks/build.sh`,
 one track per platform pair along the OSM tracks, so far U-Bahn) is imported with
 `python -m hvv_map.osm_tracks /code/data/tracks.json` into the table
-`osm_segments` of `gti_shapes.db`: per station pair the shortest regular track,
-without special routes and tracks the build flags. Lines and vehicle positions
-then use the OSM track of a hop before the GTI segment; GTI keeps collecting its
-own segments. Each import replaces the previous one. Geometry © OpenStreetMap
+`gti_shapes.db`: `osm_segments` per station pair (the shortest regular track,
+for lines), `osm_platform_segments` per platform pair (special routes included)
+and `osm_platforms` with the stop point of each platform. Lines use the OSM
+track of a hop before the GTI segment. Vehicle positions use the track of the
+trip's platform pair first, so a train turning back over a crossover or taking
+a special route follows it, and a stopped train stands at the platform centre
+on its track. GTI keeps collecting its own segments. Each import replaces the previous one. Geometry © OpenStreetMap
 contributors (ODbL).
 
 All images read `REDIS_HOST`/`REDIS_DB` (default `127.0.0.1`/`0`); only the
