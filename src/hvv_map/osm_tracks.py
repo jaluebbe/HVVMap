@@ -87,6 +87,28 @@ def separation(one: list, other: list) -> float:
     return (_median_distance(a, b) + _median_distance(b, a)) / 2
 
 
+MAX_GAP_M = 200.0  # longer straight OSM pieces get extra points
+
+
+def densify(coords: list) -> list:
+    """Points every MAX_GAP_M on long straight pieces: a straight OSM track of
+    two points would otherwise count as a straight-line fallback (see
+    gti_shapes.is_real_track)."""
+    out = [coords[0]]
+    for a, b in zip(coords, coords[1:]):
+        gap = math.dist(_xy(*a), _xy(*b))
+        steps = math.ceil(gap / MAX_GAP_M)
+        out.extend(
+            [
+                round(a[0] + (b[0] - a[0]) * k / steps, 7),
+                round(a[1] + (b[1] - a[1]) * k / steps, 7),
+            ]
+            for k in range(1, steps)
+        )
+        out.append(b)
+    return out
+
+
 def station_pair_tracks(data: dict) -> dict[tuple[str, str], list]:
     """(from_id, to_id) -> coordinates, one regular track per direction. Where
     both directions exist, the two tracks lying furthest apart are taken
@@ -126,7 +148,7 @@ def import_tracks(conn: sqlite3.Connection, data: dict) -> int:
         conn.executemany(
             "INSERT INTO osm_segments (from_id, to_id, coordinates_json)"
             " VALUES (?, ?, ?)",
-            [(a, b, json.dumps(c)) for (a, b), c in tracks.items()],
+            [(a, b, json.dumps(densify(c))) for (a, b), c in tracks.items()],
         )
         conn.execute("DELETE FROM osm_platform_segments")
         conn.executemany(
@@ -137,7 +159,7 @@ def import_tracks(conn: sqlite3.Connection, data: dict) -> int:
                     t["from_platform"],
                     t["to_station_id"],
                     t["to_platform"],
-                    json.dumps(t["coordinates"]),
+                    json.dumps(densify(t["coordinates"])),
                 )
                 for t in usable_tracks(data)
             ],

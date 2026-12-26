@@ -1,7 +1,16 @@
 import json
+import math
 import sqlite3
 
+import pytest
+
 from hvv_map import gti_shapes, osm_tracks
+
+
+@pytest.fixture(autouse=True)
+def no_densify(monkeypatch):
+    """Toy coordinates span degrees; keep their points as given."""
+    monkeypatch.setattr(osm_tracks, "MAX_GAP_M", math.inf)
 
 
 def track(a, pa, b, pb, coords, length, special=False):
@@ -180,3 +189,11 @@ def test_platforms_in_use_win_over_the_default():
     archive.execute("DELETE FROM courses WHERE service_id > 0")
     assert osm_tracks.refresh_in_use(conn, archive) == 0
     assert gti_shapes.get_osm_segment(conn, "A", "B") == [[0, 0], [1, 0]]
+
+
+def test_straight_track_gets_points(monkeypatch):
+    monkeypatch.setattr(osm_tracks, "MAX_GAP_M", 200.0)
+    coords = osm_tracks.densify([[10.0, 53.6], [10.0, 53.61]])  # about 1.1 km
+    assert len(coords) == 7
+    assert coords[0] == [10.0, 53.6] and coords[-1] == [10.0, 53.61]
+    assert gti_shapes.is_real_track(coords)
