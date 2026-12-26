@@ -112,3 +112,27 @@ def test_positions_follow_the_platform_pair():
         Position(BETWEEN, 0, 0.5), ["A", "B"], stations, conn, {}, ["Gleis 2", "1"]
     )
     assert point == (0.5, 0)
+
+
+def test_both_directions_take_separate_tracks():
+    """The shortest track one way runs over the crossover onto the other
+    direction's track; separate tracks win."""
+    south, north = 0.0, 0.0001  # about 11 m apart
+    data = {
+        "tracks": [
+            track("A", "Gleis 1", "B", "Gleis 1", [[0, south], [0.01, south]], 700),
+            track(
+                "A",
+                "Gleis 2",
+                "B",
+                "Gleis 1",
+                [[0, north], [0.009, north], [0.01, south]],
+                690,
+            ),
+            track("B", "Gleis 2", "A", "Gleis 2", [[0.01, north], [0, north]], 700),
+        ],
+        "issues": [],
+    }
+    tracks = osm_tracks.station_pair_tracks(data)
+    assert tracks[("A", "B")] == [[0, south], [0.01, south]]
+    assert tracks[("B", "A")] == [[0.01, north], [0, north]]
