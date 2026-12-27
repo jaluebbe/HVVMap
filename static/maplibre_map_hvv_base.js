@@ -950,8 +950,10 @@ function initHvvVehicleLayers(initialSourceKey) {
                     'text-field': ['get', 'label'],
                     'text-font': ['KlokanTech Noto Sans Regular'],
                     'text-size': 11,
-                    'text-anchor': 'left',
-                    'text-offset': [0.7, 0],
+                    // Left of the point: a stopped vehicle's icon covers the point,
+                    // its destination label is on the right.
+                    'text-anchor': 'right',
+                    'text-offset': [-1.4, 0],
                     'text-allow-overlap': false,
                 },
                 paint: {
