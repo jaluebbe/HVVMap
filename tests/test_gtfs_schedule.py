@@ -151,12 +151,13 @@ def _zip_feed(path, tables):
 DELFI_TABLES = {
     "routes.txt": [
         ["route_id", "agency_id", "route_short_name", "route_type"],
-        ["de:hvv:U1:", "15141", "U1", "400"],
-        ["de:hvv:S3:", "10375", "S3", "109"],
-        ["de:hvv:A1:", "10833", "A1", "106"],
-        ["de:hvv:RB61:", "x", "RB61", "106"],
-        ["de:hvv:S3-SEV:", "10375", "S3-SEV", "3"],
-        ["de:hvv:62:", "15139", "62", "1000"],
+        ["1_402", "15141", "U1", "402"],
+        ["2_109", "10375", "S3", "109"],
+        ["3_106", "10833", "A1", "106"],
+        ["3_3", "10833", "A1", "3"],
+        ["4_106", "10931", "RB61", "106"],
+        ["5_106", "10931", "RE83", "106"],
+        ["6_1000", "15139", "62", "1000"],
     ],
     "stops.txt": [
         ["stop_id", "stop_name", "stop_lat", "stop_lon"],
@@ -165,8 +166,8 @@ DELFI_TABLES = {
     ],
     "trips.txt": [
         ["route_id", "service_id", "trip_id", "shape_id"],
-        ["de:hvv:U1:", "s", "t1", "sh1"],
-        ["de:hvv:62:", "s", "t2", "sh2"],
+        ["1_402", "s", "t1", "sh1"],
+        ["6_1000", "s", "t2", "sh2"],
     ],
     "stop_times.txt": [
         ["trip_id", "arrival_time", "departure_time", "stop_id", "stop_sequence"],
@@ -186,13 +187,8 @@ def test_delfi_zip_modes_by_line_name(tmp_path):
     _zip_feed(path, DELFI_TABLES)
     schedule = load_schedule(path)
     modes = {r: mode_for_trip(schedule, {"route_id": r}) for r in schedule.routes}
-    assert modes == {
-        "de:hvv:U1:": "U",
-        "de:hvv:S3:": "S",
-        "de:hvv:A1:": "AKN",
-        "de:hvv:RB61:": "R",
-        "de:hvv:S3-SEV:": "S",
-    }
+    # replacement buses (route type 3) and other lines are left out
+    assert modes == {"1_402": "U", "2_109": "S", "3_106": "AKN", "4_106": "R"}
     assert list(schedule.trips) == ["t1"]
     assert schedule.shapes == {"sh1": [(10.0, 53.5), (10.1, 53.6)]}
     assert [r[1] for r in schedule.trip_stop_times["t1"]] == [

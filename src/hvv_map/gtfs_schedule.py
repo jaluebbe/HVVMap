@@ -1,8 +1,9 @@
 """Parse a static GTFS feed (routes, stops, trips, stop times and shapes of
 the modes shown) into an in-memory schedule, for gtfs_tracks.
 
-Two feeds: the DELFI Hamburg extract of transitfeeds-de (route IDs "de:...",
-zip as stored) and the HVV feed (numeric route IDs, unzipped directory)."""
+Two feeds: the DELFI Hamburg extract of transitfeeds-de (zip as stored) and
+the HVV feed (unzipped directory). Rail routes get their mode from the line
+name in both; the HVV feed's replacement buses and ferries from fixed IDs."""
 
 import csv
 import io
@@ -12,24 +13,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hvv_map.gtfs_lines import FERRY_AGENCY
-from hvv_map.lines import R_BAHN_LINES, replacement_bus_mode
+from hvv_map.lines import replacement_bus_mode
 
 csv.field_size_limit(10_000_000)
-
-# route_type -> mode (U/S/AKN/FERRY), specific to HVV's GTFS feed.
-MODE_BY_ROUTE_TYPE = {"109": "S", "402": "U", "1200": "FERRY"}
-
-# route_type "2" is shared by otherwise-unrelated modes in this feed - AKN
-# (A1/A2/A3) and RB81 (interim solution ahead of the future S4) - so
-# route_short_name decides the actual mode, same idea as SPECIAL_BUS_ROUTES
-# below for route_type "3". Single source of truth for both the interest
-# filter and the mode lookup.
-ROUTE_TYPE_2_MODE_BY_SHORT_NAME = {
-    "A1": "AKN",
-    "A2": "AKN",
-    "A3": "AKN",
-    **dict.fromkeys(R_BAHN_LINES, "R"),
-}
 
 # Replacement buses (route_type=3, normally excluded) shown grouped with the
 # line they replace. route_id -> forced mode. Confirmed against the live GTI
@@ -47,38 +33,28 @@ SPECIAL_BUS_ROUTES = {
 }
 
 
-def _is_delfi(route: dict) -> bool:
-    return route["route_id"].startswith("de:")
+def _is_rail(route_type: str) -> bool:
+    """Basic or extended GTFS rail type (DELFI: 106 regional, 109 suburban,
+    400-405 urban; HVV: 2, 109, 402); buses are left out, as replacement
+    buses can carry the rail line's name."""
+    return route_type in ("0", "1", "2") or (
+        route_type.isdigit()
+        and (100 <= int(route_type) <= 117 or 400 <= int(route_type) <= 405)
+    )
 
 
 def _mode_for_route(route: dict) -> str:
-    if _is_delfi(route):
-        # The extract holds only the wanted lines; replacement buses carry
-        # the replaced line's name ("S3-SEV").
-        return replacement_bus_mode(route["route_short_name"])
     if route["route_id"] in SPECIAL_BUS_ROUTES:
         return SPECIAL_BUS_ROUTES[route["route_id"]]
-    if route["route_type"] == "2":
-        return ROUTE_TYPE_2_MODE_BY_SHORT_NAME.get(route["route_short_name"], "")
-    return MODE_BY_ROUTE_TYPE.get(route["route_type"], "")
+    if route["route_type"] == "1200":
+        return "FERRY" if route.get("agency_id") == FERRY_AGENCY else ""
+    if _is_rail(route["route_type"]):
+        return replacement_bus_mode(route["route_short_name"])
+    return ""
 
 
 def _is_route_of_interest(row: dict) -> bool:
-    if _is_delfi(row):
-        return bool(_mode_for_route(row))
-    if row["route_id"] in SPECIAL_BUS_ROUTES:
-        return True
-    if row["route_type"] in ("109", "402"):
-        return True
-    if (
-        row["route_type"] == "2"
-        and row["route_short_name"] in ROUTE_TYPE_2_MODE_BY_SHORT_NAME
-    ):
-        return True
-    # Harbour ferries only; the rural Elbe ferries run under other agencies.
-    if row["route_type"] == "1200" and row.get("agency_id") == FERRY_AGENCY:
-        return True
-    return False
+    return bool(_mode_for_route(row))
 
 
 def _parse_gtfs_time_to_seconds(value: str) -> int:
