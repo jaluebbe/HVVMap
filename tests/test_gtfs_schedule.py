@@ -134,3 +134,68 @@ def test_load_schedule_only_keeps_trips_of_interesting_routes(gtfs_dir):
 def test_mode_for_trip_maps_route_type_to_mode(gtfs_dir):
     schedule = load_schedule(gtfs_dir)
     assert mode_for_trip(schedule, schedule.trips["T1"]) == "U"
+
+
+def _zip_feed(path, tables):
+    import csv
+    import io
+    import zipfile
+
+    with zipfile.ZipFile(path, "w") as z:
+        for name, rows in tables.items():
+            buf = io.StringIO()
+            csv.writer(buf).writerows(rows)
+            z.writestr(name, buf.getvalue())
+
+
+DELFI_TABLES = {
+    "routes.txt": [
+        ["route_id", "agency_id", "route_short_name", "route_type"],
+        ["de:hvv:U1:", "15141", "U1", "400"],
+        ["de:hvv:S3:", "10375", "S3", "109"],
+        ["de:hvv:A1:", "10833", "A1", "106"],
+        ["de:hvv:RB61:", "x", "RB61", "106"],
+        ["de:hvv:S3-SEV:", "10375", "S3-SEV", "3"],
+        ["de:hvv:62:", "15139", "62", "1000"],
+    ],
+    "stops.txt": [
+        ["stop_id", "stop_name", "stop_lat", "stop_lon"],
+        ["de:02000:1", "A", "53.5", "10.0"],
+        ["de:02000:2", "B", "53.6", "10.1"],
+    ],
+    "trips.txt": [
+        ["route_id", "service_id", "trip_id", "shape_id"],
+        ["de:hvv:U1:", "s", "t1", "sh1"],
+        ["de:hvv:62:", "s", "t2", "sh2"],
+    ],
+    "stop_times.txt": [
+        ["trip_id", "arrival_time", "departure_time", "stop_id", "stop_sequence"],
+        ["t1", "08:00:00", "08:00:00", "de:02000:1", "1"],
+        ["t1", "08:03:00", "08:03:00", "de:02000:2", "2"],
+    ],
+    "shapes.txt": [
+        ["shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"],
+        ["sh1", "53.5", "10.0", "1"],
+        ["sh1", "53.6", "10.1", "2"],
+    ],
+}
+
+
+def test_delfi_zip_modes_by_line_name(tmp_path):
+    path = tmp_path / "hamburg_gtfs_20261221.zip"
+    _zip_feed(path, DELFI_TABLES)
+    schedule = load_schedule(path)
+    modes = {r: mode_for_trip(schedule, {"route_id": r}) for r in schedule.routes}
+    assert modes == {
+        "de:hvv:U1:": "U",
+        "de:hvv:S3:": "S",
+        "de:hvv:A1:": "AKN",
+        "de:hvv:RB61:": "R",
+        "de:hvv:S3-SEV:": "S",
+    }
+    assert list(schedule.trips) == ["t1"]
+    assert schedule.shapes == {"sh1": [(10.0, 53.5), (10.1, 53.6)]}
+    assert [r[1] for r in schedule.trip_stop_times["t1"]] == [
+        "de:02000:1",
+        "de:02000:2",
+    ]

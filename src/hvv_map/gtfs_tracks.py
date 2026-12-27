@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from hvv_map.geometry import haversine
 from hvv_map.gti_shapes import (
@@ -19,6 +20,9 @@ from hvv_map.gtilive_geojson import _SHORT_INFO_MODE as SHORT_INFO_MODE
 from hvv_map.gtfs_schedule import Schedule, load_schedule, mode_for_trip
 
 GTFS_DIR = os.environ.get("GTFS_DIR", "data/gtfs")
+# Newest <prefix>_gtfs_YYYYMMDD.zip in GTFS_DIR (DELFI extract of
+# transitfeeds-de), else the unzipped feed in GTFS_DIR.
+GTFS_PREFIX = os.environ.get("GTFS_PREFIX", "hamburg")
 RAIL_MODES = {"U", "S", "AKN", "R"}
 STOP_MATCH_M = 400.0  # GTFS stop within this distance of a GTI station
 MAX_DETOUR = 2.5  # accepted track length relative to the straight distance
@@ -118,16 +122,28 @@ def fill_from_index(conn, by_service: dict, stations: dict, index: GtfsIndex) ->
 _cache: dict = {}
 
 
+def feed_source(gtfs_dir: str | None = None) -> Path | None:
+    """The newest stored extract, else the unzipped feed; None without."""
+    directory = Path(gtfs_dir or GTFS_DIR)
+    zips = sorted(directory.glob(f"{GTFS_PREFIX}_gtfs_*.zip"))
+    if zips:
+        return zips[-1]
+    if (directory / "routes.txt").is_file():
+        return directory
+    return None
+
+
 def fill_from_gtfs(
     conn, by_service: dict, stations: dict, gtfs_dir: str | None = None
 ) -> int:
-    """fill_from_index with the feed at gtfs_dir (GTFS_DIR); 0 if there is none.
+    """fill_from_index with the feed of feed_source; 0 if there is none.
     The index is rebuilt only when the feed changes."""
-    routes = os.path.join(gtfs_dir or GTFS_DIR, "routes.txt")
-    if not os.path.isfile(routes):
+    source = feed_source(gtfs_dir)
+    if source is None:
         return 0
-    mtime = os.path.getmtime(routes)
-    if _cache.get("mtime") != mtime:
-        _cache["index"] = build_index(load_schedule(os.path.dirname(routes)))
-        _cache["mtime"] = mtime
+    stamp_path = source if source.is_file() else source / "routes.txt"
+    stamp = (str(source), stamp_path.stat().st_mtime)
+    if _cache.get("stamp") != stamp:
+        _cache["index"] = build_index(load_schedule(source))
+        _cache["stamp"] = stamp
     return fill_from_index(conn, by_service, stations, _cache["index"])

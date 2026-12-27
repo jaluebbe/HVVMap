@@ -107,3 +107,15 @@ def test_without_a_feed_nothing_is_filled(tmp_path):
     from hvv_map.gtfs_tracks import fill_from_gtfs
 
     assert fill_from_gtfs(open_db(":memory:"), {}, {}, str(tmp_path)) == 0
+
+
+def test_feed_source_prefers_the_newest_extract(tmp_path):
+    from hvv_map.gtfs_tracks import feed_source
+
+    assert feed_source(str(tmp_path)) is None
+    (tmp_path / "routes.txt").write_text("route_id\n")
+    assert feed_source(str(tmp_path)) == tmp_path
+    for day in ("20261214", "20261221"):
+        (tmp_path / f"hamburg_gtfs_{day}.zip").write_bytes(b"")
+    (tmp_path / "delfi_gtfs_20261228.zip").write_bytes(b"")
+    assert feed_source(str(tmp_path)) == tmp_path / "hamburg_gtfs_20261221.zip"
