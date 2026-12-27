@@ -140,9 +140,10 @@ body {
     pointer-events: none;
 }
 
-/* Position from the timetable only, see planOnly */
+/* Position from the timetable only, see planOnly. Paler, but opaque: hides
+   the platform point below. */
 .hvv-marker-plan img {
-    opacity: 0.45;
+    filter: contrast(0.45) brightness(1.5);
 }
 
 .hvv-marker-delay {
