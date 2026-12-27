@@ -35,7 +35,8 @@ def build_stops_geojson(
     """One Point feature per station on a resolved subline match (see
     departures.match_sublines), with the modes and line names seen there.
     With shapes_conn also one feature (kind "platform") per OSM platform
-    stop point of such a station, labelled with the GTI platform name."""
+    stop point of such a station, labelled with the GTI platform name; no
+    lines, so line toggles keep it (only its mode hides it)."""
     modes_by_station: dict[str, set[str]] = {}
     lines_by_station: dict[str, set[str]] = {}
     mode_by_line: dict[str, str] = {}
@@ -82,8 +83,7 @@ def build_stops_geojson(
 def _platform_features(shapes_conn, modes_by_station, mode_by_line) -> list[dict]:
     features, seen = [], set()
     for station_id, platform, lon, lat, lines in osm_platforms(shapes_conn):
-        served = [n for n in lines if n in mode_by_line]
-        modes = {mode_by_line[n] for n in served}
+        modes = {mode_by_line[n] for n in lines if n in mode_by_line}
         modes &= modes_by_station.get(station_id, set())
         label = platform.replace("Gleis ", "Gl. ")
         point = (round(lon, 6), round(lat, 6))
@@ -98,7 +98,6 @@ def _platform_features(shapes_conn, modes_by_station, mode_by_line) -> list[dict
                     "kind": "platform",
                     "label": label,
                     "modes": sorted(modes),
-                    "lines": served,
                 },
             }
         )

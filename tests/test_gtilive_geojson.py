@@ -307,6 +307,6 @@ def test_build_stops_geojson_adds_platforms_of_served_stations():
         f["properties"] for f in features if f["properties"].get("kind") == "platform"
     ]
     assert platforms == [
-        {"kind": "platform", "label": "Gl. 1", "modes": ["U"], "lines": ["U1"]},
-        {"kind": "platform", "label": "Gl. 2", "modes": ["U"], "lines": ["U1"]},
+        {"kind": "platform", "label": "Gl. 1", "modes": ["U"]},
+        {"kind": "platform", "label": "Gl. 2", "modes": ["U"]},
     ]
