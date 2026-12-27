@@ -264,8 +264,22 @@ platform-pair tracks themselves (one per direction, so double track shows
 twice): every 5 minutes the fetcher takes from the archived GTI departures
 and courses the tracks each line used in the last 2 hours, else in the last
 5 hours (`osm_active.py`, table `osm_active_tracks`); without any, the
-station-pair track. GTI keeps collecting its own segments. Each import replaces the previous one. Geometry © OpenStreetMap
+station-pair track. GTI keeps collecting its own segments. Geometry © OpenStreetMap
 contributors (ODbL).
+
+Run the import after each new `tracks.json` and after an update whose release
+notes ask for it (new columns or tables are filled only by the import); each
+import replaces the previous one. With Docker Compose, `tracks.json` in the data
+volume:
+
+```bash
+docker compose exec -e GTI_SHAPES_DB_PATH=/code/data/gti_shapes.db hvvmap-fetcher \
+  python -m hvv_map.osm_tracks /code/data/tracks.json
+```
+
+It prints the imported station pairs, platform pairs and platforms, then the
+platform-pair tracks in use (refreshed by the fetcher every 5 minutes anyway).
+The API serves the new layers within a minute (response cache).
 
 All images read `REDIS_HOST`/`REDIS_DB` (default `127.0.0.1`/`0`); only the
 GTI fetcher needs `GTI_USER`/`GTI_HMAC_SECRET`, and `AIS_TOKEN` (personal token
