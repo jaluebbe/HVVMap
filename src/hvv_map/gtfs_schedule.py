@@ -1,12 +1,18 @@
-"""Parse the static HVV GTFS feed (routes, stops, trips, stop times and
-shapes of the modes shown) into an in-memory schedule, for gtfs_tracks."""
+"""Parse a static GTFS feed (routes, stops, trips, stop times and shapes of
+the modes shown) into an in-memory schedule, for gtfs_tracks.
+
+Two feeds: the DELFI Hamburg extract of transitfeeds-de (route IDs "de:...",
+zip as stored) and the HVV feed (numeric route IDs, unzipped directory)."""
 
 import csv
+import io
+import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from hvv_map.gtfs_lines import FERRY_AGENCY
-from hvv_map.lines import R_BAHN_LINES
+from hvv_map.lines import R_BAHN_LINES, replacement_bus_mode
 
 csv.field_size_limit(10_000_000)
 
@@ -41,7 +47,15 @@ SPECIAL_BUS_ROUTES = {
 }
 
 
+def _is_delfi(route: dict) -> bool:
+    return route["route_id"].startswith("de:")
+
+
 def _mode_for_route(route: dict) -> str:
+    if _is_delfi(route):
+        # The extract holds only the wanted lines; replacement buses carry
+        # the replaced line's name ("S3-SEV").
+        return replacement_bus_mode(route["route_short_name"])
     if route["route_id"] in SPECIAL_BUS_ROUTES:
         return SPECIAL_BUS_ROUTES[route["route_id"]]
     if route["route_type"] == "2":
@@ -50,6 +64,8 @@ def _mode_for_route(route: dict) -> str:
 
 
 def _is_route_of_interest(row: dict) -> bool:
+    if _is_delfi(row):
+        return bool(_mode_for_route(row))
     if row["route_id"] in SPECIAL_BUS_ROUTES:
         return True
     if row["route_type"] in ("109", "402"):
@@ -81,28 +97,49 @@ class Schedule:
     )  # shape_id -> [(lon, lat), ...], only for used trips
 
 
-def load_schedule(gtfs_dir: str) -> Schedule:
-    gtfs_path = Path(gtfs_dir)
+@contextmanager
+def _table(source: Path, name: str):
+    """Text stream of a GTFS table in a directory or zip; None if missing."""
+    if source.is_dir():
+        path = source / name
+        if not path.is_file():
+            yield None
+            return
+        with open(path, encoding="utf-8-sig") as f:
+            yield f
+        return
+    with zipfile.ZipFile(source) as z:
+        member = next((n for n in z.namelist() if n.rsplit("/", 1)[-1] == name), None)
+        if member is None:
+            yield None
+            return
+        with z.open(member) as raw:
+            yield io.TextIOWrapper(raw, encoding="utf-8-sig")
+
+
+def load_schedule(source: str | Path) -> Schedule:
+    """Schedule from a GTFS directory or zip."""
+    source = Path(source)
 
     routes = {}
-    with open(gtfs_path / "routes.txt", encoding="utf-8") as f:
+    with _table(source, "routes.txt") as f:
         for row in csv.DictReader(f):
             if _is_route_of_interest(row):
                 routes[row["route_id"]] = row
 
     stops = {}
-    with open(gtfs_path / "stops.txt", encoding="utf-8") as f:
+    with _table(source, "stops.txt") as f:
         for row in csv.DictReader(f):
             stops[row["stop_id"]] = row
 
     trips = {}
-    with open(gtfs_path / "trips.txt", encoding="utf-8") as f:
+    with _table(source, "trips.txt") as f:
         for row in csv.DictReader(f):
             if row["route_id"] in routes:
                 trips[row["trip_id"]] = row
 
     trip_stop_times: dict = {}
-    with open(gtfs_path / "stop_times.txt", encoding="utf-8") as f:
+    with _table(source, "stop_times.txt") as f:
         for row in csv.DictReader(f):
             trip_id = row["trip_id"]
             if trip_id not in trips:
@@ -126,10 +163,9 @@ def load_schedule(gtfs_dir: str) -> Schedule:
         trip["shape_id"] for trip in trips.values() if trip.get("shape_id")
     }
     shapes: dict = {}
-    shapes_path = gtfs_path / "shapes.txt"
-    if shapes_path.is_file() and needed_shape_ids:
-        raw_points: dict = {}
-        with open(shapes_path, encoding="utf-8") as f:
+    raw_points: dict = {}
+    with _table(source, "shapes.txt") as f:
+        if f is not None and needed_shape_ids:
             for row in csv.DictReader(f):
                 shape_id = row["shape_id"]
                 if shape_id not in needed_shape_ids:

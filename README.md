@@ -94,11 +94,12 @@ day ends at 03:00, e.g. by cron at 04:40:
 (coupled parts drawn as one train); an empty value turns it off, so every
 part is drawn on its own and stacked with the others.
 
-The fetcher's track step reads a static GTFS feed (`routes.txt`,
-`trips.txt`, `stop_times.txt`, `stops.txt`, `shapes.txt`, unzipped into one
-directory) from `GTFS_DIR`, default `data/gtfs`, relative like
-`GTI_SHAPES_DB_PATH` above - same caveat about the current working directory
-applies.
+The fetcher's track step reads a static GTFS feed from `GTFS_DIR`, default
+`data/gtfs`, relative like `GTI_SHAPES_DB_PATH` above - same caveat about the
+current working directory applies. It takes the newest
+`hamburg_gtfs_YYYYMMDD.zip` there (the DELFI extract the daily job of
+transitfeeds-de stores, prefix set by `GTFS_PREFIX`), else an unzipped feed
+(`routes.txt`, `trips.txt`, `stop_times.txt`, `stops.txt`, `shapes.txt`).
 
 Run the API:
 ```
@@ -244,9 +245,11 @@ and, mounted as a volume at runtime:
   `standard_railway_text_stations_med`).
   Without it the frontend simply offers no OpenRailwayMap toggle.
 
-The **fetcher** image reads a static GTFS feed (unzipped, read-only mount at
-`GTFS_DIR`) if it is there: rail hops GTI delivers no track for are then cut from the GTFS
-shapes (`gtfs_tracks.py`). Without a feed this step is skipped.
+The **fetcher** image reads a static GTFS feed from `GTFS_DIR` if there is one
+(the newest DELFI extract `hamburg_gtfs_*.zip`, else an unzipped feed): rail
+hops GTI delivers no track for are then cut from the GTFS shapes
+(`gtfs_tracks.py`). A new extract is picked up by itself. Without a feed this
+step is skipped.
 
 OSM tracks (optional): `tracks.json` of the track build in
 [transitfeeds-de](https://github.com/jaluebbe/transitfeeds-de) (`tracks/build.sh`,
