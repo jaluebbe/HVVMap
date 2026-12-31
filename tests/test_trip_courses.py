@@ -456,6 +456,15 @@ def test_u_bahn_course_is_refetched_when_the_live_delay_jumps():
     assert _u_jobs(jumped, _u_cached(600)) == [("live:5", "delay_jump")]
 
 
+def test_u_bahn_refresh_counts_as_newer_than_the_course():
+    live = _u_live({**_dep(5, "B", 30), "delay": 240})
+    cached = _u_cached(-10)  # fetched after the snapshot, before the refresh
+
+    assert _u_jobs(live, cached, since_live=200) == []
+    live["anchors"] = {"U": {"date": "2026-10-17", "time": "09:02:00"}}
+    assert _u_jobs(live, cached, since_live=200) == [("live:5", "delay_jump")]
+
+
 def test_u_bahn_course_is_refetched_when_a_cancelled_stop_runs_again():
     cached = _u_cached(600)
     cached["live:5"]["stops"][1]["cancelled"] = True

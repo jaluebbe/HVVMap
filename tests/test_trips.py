@@ -874,6 +874,21 @@ def test_unseen_trip_is_missing_while_the_live_data_is_fresh():
     assert table["summary"]["missing"] == 1
 
 
+def test_a_mode_refreshed_on_its_own_is_judged_by_its_own_window():
+    plan = {**PLAN, "2": _plan_entry("U1", 6, [("C", 308), ("D", 312)])}
+    live = {
+        "anchor": LIVE_ANCHOR,
+        "anchors": {"U": {"date": "2026-10-17", "time": "09:04:00"}},
+        # 09:06, counted from the anchor of the whole snapshot
+        "departures": [_live("U1", "B", 6, 6)],
+    }
+
+    table = build_trip_table(plan, PLAN_ANCHOR, live)
+
+    status = {t["service_id"]: t["status"] for t in table["trips"]}
+    assert status == {"1": "bestätigt", "2": "vermutlich ausgefallen"}
+
+
 def test_unseen_trip_is_missing_even_if_nothing_at_all_is_live():
     live = {"anchor": LIVE_ANCHOR, "departures": []}
 

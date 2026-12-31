@@ -24,6 +24,11 @@ def parse_anchor(data: dict | None) -> datetime | None:
         return None
 
 
+def mode_anchor(live: dict, mode: str) -> datetime | None:
+    """Start of the live window of `mode`: its own refresh, else the snapshot's."""
+    return parse_anchor((live.get("anchors") or {}).get(mode) or live.get("anchor"))
+
+
 def _clock(anchor: datetime | None, offset) -> tuple[str | None, bool]:
     """("HH:MM", whether it falls on the day after the anchor's) for a
     timeOffset in minutes (negative: the day before); (None, False) without

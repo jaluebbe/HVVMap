@@ -312,6 +312,9 @@ the last state with it is commit `85caf4e`
 - GTI delivers vehicle numbers only for the U-Bahn and only with the matched
   live departure; the trip table remembers them per trip (`hvv:trips:vehicles`)
   while a running trip has no live match.
+- All live departures are fetched every 4 minutes, those of the U-Bahn every 2
+  (`MODE_REFRESH_INTERVALS` in `fetcher.py`, `REFRESH_CATEGORIES` in
+  `departures_live.py`). A refresh replaces only the departures of its mode.
 - The GTI-Live positions are minute-accurate at best (planned and live times
   have no seconds), so vehicles departing in the same minute move in sync.
 - A knock-on delay shows up only once the following train actually waits, so

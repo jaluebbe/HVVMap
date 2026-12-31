@@ -56,3 +56,11 @@ def test_fetch_gti_shapes_runs_the_update_and_closes_the_database():
 
     update.assert_called_once()
     assert conn.closed
+
+
+def test_due_mode_follows_the_interval_of_each_mode():
+    with patch.object(fetcher, "MODE_REFRESH_INTERVALS", {"U": 120.0, "S": 180.0}):
+        last = {"U": 1000.0, "S": 1000.0}
+        assert fetcher.due_mode(last, 1119.0) is None
+        assert fetcher.due_mode(last, 1120.0) == "U"
+        assert fetcher.due_mode({**last, "U": 1120.0}, 1180.0) == "S"

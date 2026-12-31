@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 
 import hvv_map.departures_live as live
@@ -179,3 +180,74 @@ def test_announcement_stations_add_a_filtered_replacement_bus_category(monkeypat
     ids = {d["serviceId"] for d in data["departures"]}
     assert len(client.requests) - 1 in ids  # RE8 of the SEV request passes
     assert 100 + len(client.requests) - 1 not in ids  # "ICE 1" is dropped
+
+
+def _line(short_info, name):
+    return {"name": name, "type": {"shortInfo": short_info}}
+
+
+def _stored():
+    return {
+        "departures": [
+            {"station": {"id": "a"}, "serviceId": 1, "timeOffset": 1, "line": U1},
+            {"station": {"id": "b"}, "serviceId": 2, "timeOffset": 3, "line": S1},
+        ],
+        "anchor": {"date": "2026-10-16", "time": "23:59:00"},
+    }
+
+
+U1, S1 = _line("U", "U1"), _line("S", "S1")
+
+
+def test_replace_mode_rebases_the_fresh_offsets_and_keeps_other_modes():
+    fresh = {
+        "departures": [
+            {"station": {"id": "a"}, "serviceId": 3, "timeOffset": 0, "line": U1}
+        ],
+        "anchor": {"date": "2026-10-17", "time": "00:01:00"},
+    }
+
+    data = live.replace_mode(_stored(), fresh, "U")
+
+    offsets = {d["serviceId"]: d["timeOffset"] for d in data["departures"]}
+    assert offsets == {3: 2, 2: 3}
+    assert data["anchor"] == _stored()["anchor"]
+    assert data["anchors"] == {"U": fresh["anchor"]}
+
+
+class _LiveRedis:
+    def __init__(self, data=None):
+        self.raw = json.dumps({"data": data}) if data else None
+
+    def get(self, key):
+        return self.raw
+
+
+def _refresh(monkeypatch, client, data):
+    stored = {}
+    monkeypatch.setattr(live.time, "sleep", lambda _: None)
+    monkeypatch.setattr(live, "record_sightings", lambda r, d: 0)
+    monkeypatch.setattr(live, "_store", lambda r, key, d: stored.update({key: d}))
+    return live.refresh_mode(client, _LiveRedis(data), "U"), stored
+
+
+def test_refresh_mode_queries_only_its_category(monkeypatch):
+    client = _FakeClient()
+
+    result, stored = _refresh(monkeypatch, client, _stored())
+
+    assert result["complete"]
+    assert {tuple(r["serviceTypes"]) for _, r in client.requests} == {("UBAHN",)}
+    ids = {d["serviceId"] for d in stored[live.REDIS_LIVE_KEY]["departures"]}
+    assert 2 in ids  # the S-Bahn departure stays
+
+
+def test_failed_refresh_keeps_the_snapshot(monkeypatch):
+    result, stored = _refresh(monkeypatch, _FakeClient(fail_on={0, 1}), _stored())
+    assert not result["complete"] and stored == {}
+
+
+def test_refresh_without_a_snapshot_sends_nothing(monkeypatch):
+    client = _FakeClient()
+    assert _refresh(monkeypatch, client, None) == (None, {})
+    assert client.requests == []
