@@ -16,6 +16,7 @@ from hvv_map.departures_tree import (
     _is_ubahn,
     _natural_key,
     _station_name,
+    mode_anchor,
     parse_anchor,
     refined_model,
     train_number,
@@ -989,7 +990,8 @@ def build_trip_table(
     second live departure becomes an alias of the matched stop; unpaired
     live departures form live-only trips. A plan trip is "nicht gesehen" if
     one of its stops lay inside the live window but none was paired.
-    Courses are looked up by live serviceId (alias_course_key)."""
+    Courses are looked up by live serviceId (alias_course_key). A mode
+    refreshed on its own is judged by its own window (mode_anchor)."""
     live_anchor = parse_anchor(live.get("anchor"))
     if plan_anchor is None or live_anchor is None:
         return {"summary": {}, "trips": [], "live_only": []}
@@ -1001,11 +1003,6 @@ def build_trip_table(
     for trip in trips:
         planned_of[trip["service_id"]].extend(s["planned"] for s in trip["stops"])
     live_only, quality_counts, live_total = [], defaultdict(int), 0
-    live_fresh = now is None or now - live_anchor <= timedelta(
-        minutes=LIVE_FRESH_MINUTES
-    )
-    # live data of the repeated autumn hour is unreliable: judge nothing missing
-    judge_missing = not in_repeated_hour(live_anchor)
     per_line: dict[str, dict] = defaultdict(
         lambda: {
             "live": 0,
@@ -1108,12 +1105,18 @@ def build_trip_table(
         if t["service_id"] not in paired
         and trip_end(t, _trip_course(t, [t["service_id"]], courses)[1])
         + timedelta(minutes=LIVE_TRIP_KEEP_MINUTES)
-        >= live_anchor
+        >= mode_anchor(live, _mode_label(t["line_obj"] or {}))
     ]
     trips = trips + live_trips
 
     rows = []
     for trip in trips:
+        window_start = mode_anchor(live, _mode_label(trip["line_obj"] or {}))
+        live_fresh = now is None or now - window_start <= timedelta(
+            minutes=LIVE_FRESH_MINUTES
+        )
+        # live data of the repeated autumn hour is unreliable: judge nothing missing
+        judge_missing = not in_repeated_hour(window_start)
         matched = [s for s in trip["stops"] if s["match"]]
         primary_ids = list(
             dict.fromkeys(str(s["match"]["service_id"]) for s in matched)
@@ -1136,11 +1139,11 @@ def build_trip_table(
             course_id, course = _trip_course(
                 trip, primary_ids or remembered.get("ids") or [], courses
             )
-        window_end = _window_end(trip, live_anchor)
+        window_end = _window_end(trip, window_start)
         expected = [
-            s for s in trip["stops"] if live_anchor <= s["planned"] <= window_end
+            s for s in trip["stops"] if window_start <= s["planned"] <= window_end
         ]
-        running = trip["stops"][0]["planned"] <= live_anchor <= trip_end(trip, course)
+        running = trip["stops"][0]["planned"] <= window_start <= trip_end(trip, course)
         if not matched and not expected and not running:
             continue
         cancelled = bool(matched) and all(s["match"]["cancelled"] for s in matched)
@@ -1169,13 +1172,13 @@ def build_trip_table(
         relevant = (
             matched
             or expected
-            or [s for s in trip["stops"] if s["planned"] >= live_anchor]
+            or [s for s in trip["stops"] if s["planned"] >= window_start]
             or trip["stops"]
         )
-        stops, outside = _route_rows(trip, live_anchor, window_end, course)
+        stops, outside = _route_rows(trip, window_start, window_end, course)
         _mark_confirmed(stops, memory.get(CONFIRMED_PREFIX + course_key(trip)))
-        carry_live_delay(stops, course, live_anchor)
-        alias_courses = _alias_courses(trip, aliases, course, courses, live_anchor)
+        carry_live_delay(stops, course, window_start)
+        alias_courses = _alias_courses(trip, aliases, course, courses, window_start)
         rows.append(
             {
                 "id": trip["id"],
@@ -1185,7 +1188,7 @@ def build_trip_table(
                 "mode": _mode_label(trip["line_obj"]),
                 "direction_id": trip["direction_id"],
                 "destination": course_destination(
-                    announced, course, trip["line"], live_anchor
+                    announced, course, trip["line"], window_start
                 ),
                 "destination_announced": announced,
                 "status": status,

@@ -12,9 +12,9 @@ Jobs, each on its own interval:
   hvv:announcement_stations
 - listLines -> hvv:sublines (always a full, non-incremental call)
 - listStations -> hvv:stations (needed for disruptions and positions)
-- departure snapshots: the 5-minute realtime window (hvv:departures:live)
-  and the daily plan snapshots (hvv:departures:*, they skip themselves once
-  current)
+- departure snapshots: the 5-minute realtime window (hvv:departures:live;
+  single modes more often, see MODE_REFRESH_INTERVALS) and the daily plan
+  snapshots (hvv:departures:*, they skip themselves once current)
 - departureCourse for running trips -> hvv:trips:courses
 - subline tracks -> gti_shapes database
 """
@@ -29,7 +29,7 @@ from hvv_map.disruptions import (
 )
 from hvv_map.ais import run_loop as run_ais_loop
 from hvv_map.departures import run_daily_snapshots, snapshots_stale
-from hvv_map.departures_live import run_live_snapshot
+from hvv_map.departures_live import refresh_mode, run_live_snapshot
 from hvv_map.trip_courses import run_trip_courses
 from hvv_map.trip_positions import run_loop as run_trip_positions_loop
 from hvv_map.gti_client import GtiClient
@@ -50,6 +50,8 @@ ANNOUNCEMENTS_INTERVAL = 600.0  # seconds between getAnnouncements calls (10 min
 STATIONS_INTERVAL = 6 * 3600.0  # seconds between listStations calls (6 h)
 SUBLINES_CACHE_INTERVAL = 3600.0  # seconds between hvv:sublines updates (1h)
 LIVE_DEPARTURES_INTERVAL = 240.0  # seconds between live departure snapshots (4 min)
+# seconds between live departures of a single mode (departures_live.REFRESH_CATEGORIES)
+MODE_REFRESH_INTERVALS = {"U": 120.0}
 LIVE_RETRY_SECONDS = 30.0  # retry of a live snapshot that could not be stored
 TRIP_COURSES_INTERVAL = 60.0  # seconds between trip course fetches
 GTI_SHAPES_INTERVAL = 1800.0  # seconds between subline/track updates (30 min)
@@ -104,6 +106,24 @@ def fetch_live_departures_snapshot() -> bool:
     return data["complete"]
 
 
+def refresh_live_mode(mode: str) -> bool:
+    """True unless a request failed; without a snapshot there is nothing to do."""
+    data = refresh_mode(gti, redis_client, mode)
+    if data is None:
+        return True
+    for error in data["errors"]:
+        print(f"[hvvmap-fetcher] live departures {mode}: {error}", flush=True)
+    return data["complete"]
+
+
+def due_mode(last_refresh: dict[str, float], now: float) -> str | None:
+    """The first mode whose refresh is due."""
+    for mode, interval in MODE_REFRESH_INTERVALS.items():
+        if now - last_refresh.get(mode, 0.0) >= interval:
+            return mode
+    return None
+
+
 def fetch_trip_courses() -> None:
     fetched, failed = run_trip_courses(gti, redis_client)
     if failed:
@@ -156,6 +176,7 @@ def main() -> None:
     last_stations = 0.0
     last_sublines_cache_update = 0.0
     last_live_departures = 0.0
+    last_mode_refresh: dict[str, float] = {}
     last_daily_departures = 0.0
     last_trip_courses = 0.0
     last_gti_shapes = 0.0
@@ -166,10 +187,18 @@ def main() -> None:
             # live first: trip statuses go stale without it, e.g. after a restart
             if cycle_start - last_live_departures >= LIVE_DEPARTURES_INTERVAL:
                 last_live_departures = cycle_start
+                # the full snapshot covers every mode
+                last_mode_refresh = dict.fromkeys(MODE_REFRESH_INTERVALS, cycle_start)
                 if not fetch_live_departures_snapshot():
                     # retry soon instead of after the full interval
                     last_live_departures -= (
                         LIVE_DEPARTURES_INTERVAL - LIVE_RETRY_SECONDS
+                    )
+            elif mode := due_mode(last_mode_refresh, cycle_start):
+                last_mode_refresh[mode] = cycle_start
+                if not refresh_live_mode(mode):
+                    last_mode_refresh[mode] -= (
+                        MODE_REFRESH_INTERVALS[mode] - LIVE_RETRY_SECONDS
                     )
             elif cycle_start - last_stations >= STATIONS_INTERVAL:
                 last_stations = cycle_start

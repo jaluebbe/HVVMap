@@ -2,11 +2,13 @@
 S/AKN/ferry/regional anchor stations: delays,
 vehicle models and numbers, which the daily plan snapshot (departures.py)
 cannot carry. Stored under hvv:departures:live, independent of that snapshot.
+Modes in REFRESH_CATEGORIES are also refreshed alone in between
+(refresh_mode); "anchors" then holds the start of their newer window.
 """
 
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import redis
 import requests
@@ -28,8 +30,10 @@ from hvv_map.departures import (
     merge_departures,
     to_wall_offsets,
 )
+from hvv_map.departures_tree import parse_anchor
 from hvv_map import gti_archive
 from hvv_map.gti_client import GtiClient
+from hvv_map.gtilive_geojson import mode_for_line
 from hvv_map.lines import WANTED_R_BAHN_LINES
 from hvv_map.redis_client import get_redis_client
 from hvv_map.vehicle_sightings import record_sightings
@@ -46,6 +50,8 @@ LIVE_CATEGORIES = [
 ]
 # Without these, U and S trips would look cancelled: a failure keeps the old snapshot.
 CORE_SERVICE_TYPES = (U_SERVICE_TYPES, MAIN_SERVICE_TYPES)
+# mode -> its category, for refreshes between the full snapshots
+REFRESH_CATEGORIES = {"U": (UBAHN_STATIONS, U_SERVICE_TYPES)}
 
 
 def _live_request(
@@ -113,15 +119,18 @@ def _send(
 
 
 def fetch_live_departures(
-    client: GtiClient, start: datetime, sev_stations: set[str] | None = None
+    client: GtiClient,
+    start: datetime,
+    sev_stations: set[str] | None = None,
+    categories: list[tuple] | None = None,
 ) -> dict:
     """Realtime departures in chunked requests per category (see _chunk_size),
     at 1 req/s: {"departures", "anchor", "failed_requests", "errors",
     "complete"} with timeOffsets relative to the anchor (= start).
     sev_stations (stations of active announcements) adds a replacement-bus
     category. "complete" is False if a request of a CORE_SERVICE_TYPES
-    category failed."""
-    categories = list(LIVE_CATEGORIES)
+    category failed. categories defaults to LIVE_CATEGORIES."""
+    categories = list(LIVE_CATEGORIES if categories is None else categories)
     if sev_stations:
         categories.append((sev_stations, SEV_SERVICE_TYPES))
     responses, errors, complete, first = [], [], True, True
@@ -180,10 +189,55 @@ def run_live_snapshot(client: GtiClient, redis_client) -> dict:
     if not data.get("complete", True):
         return data
     _store(redis_client, REDIS_LIVE_KEY, data)
+    _record_sightings(redis_client, data)
+    return data
+
+
+def _record_sightings(redis_client, data: dict) -> None:
     try:
         record_sightings(redis_client, data)
     except redis.RedisError as error:
         print(f"[departures_live] vehicle sightings: {error}", flush=True)
+
+
+def replace_mode(live: dict, fresh: dict, mode: str) -> dict:
+    """`live` with the departures of `mode` taken from `fresh`. All timeOffsets
+    stay relative to live["anchor"]; anchors[mode] is the start of the fresh
+    window."""
+    shift = parse_anchor(fresh["anchor"]) - parse_anchor(live["anchor"])
+    minutes = round(shift / timedelta(minutes=1))
+    moved = [
+        dep
+        if dep.get("timeOffset") is None
+        else {**dep, "timeOffset": dep["timeOffset"] + minutes}
+        for dep in fresh["departures"]
+    ]
+    kept = [
+        dep
+        for dep in live["departures"]
+        if mode_for_line(dep.get("line") or {}) != mode
+    ]
+    return {
+        **live,
+        "departures": merge_departures({"departures": moved}, {"departures": kept}),
+        "anchors": {**live.get("anchors", {}), mode: fresh["anchor"]},
+    }
+
+
+def refresh_mode(client: GtiClient, redis_client, mode: str) -> dict | None:
+    """Refetch one mode of REFRESH_CATEGORIES into the stored snapshot; an
+    incomplete result is dropped. None without a stored snapshot."""
+    raw = redis_client.get(REDIS_LIVE_KEY)
+    if not raw:
+        return None
+    start = berlin_now().replace(second=0, microsecond=0)
+    data = fetch_live_departures(client, start, categories=[REFRESH_CATEGORIES[mode]])
+    if not data["complete"]:
+        return data
+    _store(
+        redis_client, REDIS_LIVE_KEY, replace_mode(json.loads(raw)["data"], data, mode)
+    )
+    _record_sightings(redis_client, data)
     return data
 
 

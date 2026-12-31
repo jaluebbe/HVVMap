@@ -17,6 +17,7 @@ from hvv_map.gti_client import GtiClient
 from hvv_map.redis_client import get_redis_client
 from hvv_map.vehicle_sightings import course_sightings, record
 from hvv_map.departures_live import REDIS_LIVE_KEY
+from hvv_map.departures_tree import mode_anchor
 from hvv_map.gtilive_geojson import mode_for_line
 from hvv_map.trips import _is_trip_line, alias_course_key
 
@@ -125,6 +126,10 @@ def _live_start(live: dict) -> datetime:
     return datetime.strptime(f"{anchor['date']} {anchor['time']}", "%Y-%m-%d %H:%M:%S")
 
 
+def _window_start_ts(live: dict, mode: str) -> float:
+    return mode_anchor(live, mode).replace(tzinfo=BERLIN_TZ).timestamp()
+
+
 def course_request(live: dict, service_id: int, station_id: str | None = None):
     """departureCourse request for the live departure with this serviceId
     (at station_id if it appears at several stations), or None if absent."""
@@ -218,7 +223,6 @@ def course_jobs(live: dict | None, cached: dict, now: datetime, now_ts: float):
                 if not dep.get("cancelled"):
                     by_id[str(dep["serviceId"])].append(dep)
     start = _live_start(live) if live else None
-    live_ts = start.replace(tzinfo=BERLIN_TZ).timestamp() if start else 0
     urgent, stale = [], []
     for service_id, deps in by_id.items():
         deps.sort(key=lambda dep: dep["timeOffset"])
@@ -247,12 +251,18 @@ def course_jobs(live: dict | None, cached: dict, now: datetime, now_ts: float):
                 if dep["station"]["id"] not in known
                 and dep["station"]["id"] != entry.get("station_id")
             ]
-            on_change = mode_for_line(deps[0].get("line") or {}) in ON_CHANGE_MODES
+            mode = mode_for_line(deps[0].get("line") or {})
+            on_change = mode in ON_CHANGE_MODES
             if outside:
                 urgent.append((key, _dep_request(start, outside[0]), REASON_STATION))
             elif on_change:
                 job = _change_job(
-                    key, entry, all_by_id[service_id], live_ts, now_ts, request
+                    key,
+                    entry,
+                    all_by_id[service_id],
+                    _window_start_ts(live, mode),
+                    now_ts,
+                    request,
                 )
                 if job:
                     urgent.append(job)
@@ -265,13 +275,15 @@ def course_jobs(live: dict | None, cached: dict, now: datetime, now_ts: float):
     for service_id, deps in all_by_id.items():
         key = alias_course_key(service_id)
         entry = cached.get(key)
+        mode = mode_for_line(deps[0].get("line") or {})
         if (
             service_id not in by_id
             and entry
             and entry.get("stops")
-            and mode_for_line(deps[0].get("line") or {}) in ON_CHANGE_MODES
+            and mode in ON_CHANGE_MODES
         ):
-            job = _change_job(key, entry, deps, live_ts, now_ts, None)
+            window_ts = _window_start_ts(live, mode)
+            job = _change_job(key, entry, deps, window_ts, now_ts, None)
             if job and job[1]:
                 urgent.append(job)
     # running trips between their anchors: refresh with the stored request
