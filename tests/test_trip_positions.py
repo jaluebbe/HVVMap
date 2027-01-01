@@ -128,6 +128,18 @@ def test_one_realtime_sign_is_enough_for_a_live_trip():
         assert feature["properties"]["planOnly"] is False
 
 
+def test_fallback_realtime_names_its_source():
+    row = _plan_row()
+    row["stops"][0]["delay"] = 120
+    row["realtime_source"] = "DELFI"
+
+    [feature] = _positions(row, datetime(2026, 10, 17, 9, 3))
+
+    assert feature["properties"]["planOnly"] is False
+    assert feature["properties"]["realtimeSource"] == "DELFI"
+    assert feature["properties"]["text"].endswith("+2 Minuten<br>Echtzeit über DELFI")
+
+
 def test_cancelled_finished_and_unknown_station_trips_have_no_vehicle():
     cancelled = _row(status="ausgefallen")
     cancelled["stops"] = [{**s, "cancelled": True} for s in cancelled["stops"]]

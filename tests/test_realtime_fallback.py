@@ -1,0 +1,118 @@
+import json
+from datetime import datetime
+
+import pytest
+
+import hvv_map.realtime_fallback as rf
+
+NOW = datetime(2027, 1, 4, 10, 0).timestamp()
+
+
+def write(tmp_path, monkeypatch, stops, sources=None):
+    path = tmp_path / "realtime_stops.json"
+    sources = sources or {name: {"ts": NOW - 60} for name in rf.MAX_AGE_S}
+    path.write_text(json.dumps({"generated": NOW, "sources": sources, "stops": stops}))
+    monkeypatch.setattr(rf, "REALTIME_FILE", str(path))
+    rf._cache.update(mtime=None, data=None)
+
+
+def entry(delay, cancelled=0):
+    return {"delay": delay, "cancelled": cancelled, "platform": None}
+
+
+def row(line="U1", mode="U", delays=(None, None, None)):
+    times = ["2027-01-04T10:00", "2027-01-04T10:02", "2027-01-04T10:04"]
+    return {
+        "line": line,
+        "mode": mode,
+        "max_delay": None,
+        "stops": [
+            {
+                "station_id": f"Master:{i}",
+                "at": t,
+                "delay": d,
+                "cancelled": False,
+                "match": None,
+            }
+            for i, (t, d) in enumerate(zip(times, delays))
+        ],
+    }
+
+
+GIDS = {f"Master:{i}": f"de:02000:{i}" for i in range(3)}
+
+
+def test_plan_only_row_takes_delfi_delays(tmp_path, monkeypatch):
+    write(tmp_path, monkeypatch, {
+        "U1|de:02000:0|2027-01-04T10:00": {"delfi": entry(60), "siri_vbn": entry(120)},
+        "U1|de:02000:1|2027-01-04T10:02": {"delfi": entry(90)},
+        "U1|de:02000:2|2027-01-04T10:04": {"delfi": entry(None, 1)},
+    })  # fmt: skip
+    r = row()
+    rf.apply(r, GIDS, NOW)
+    assert [s["delay"] for s in r["stops"]] == [60, 90, None]
+    assert not any(s["cancelled"] for s in r["stops"])  # cancellations are never taken
+    assert r["realtime_source"] == "DELFI" and r["max_delay"] == 90
+
+
+def test_rows_with_gti_realtime_stay_unchanged(tmp_path, monkeypatch):
+    write(tmp_path, monkeypatch, {
+        "U1|de:02000:0|2027-01-04T10:00": {"delfi": entry(60)},
+        "U1|de:02000:1|2027-01-04T10:02": {"delfi": entry(90)},
+    })  # fmt: skip
+    r = row(delays=(0, None, None))
+    rf.apply(r, GIDS, NOW)
+    assert [s["delay"] for s in r["stops"]] == [
+        0,
+        None,
+        None,
+    ] and "realtime_source" not in r
+
+
+def test_one_matching_stop_is_not_enough(tmp_path, monkeypatch):
+    write(
+        tmp_path, monkeypatch, {"U1|de:02000:0|2027-01-04T10:00": {"delfi": entry(60)}}
+    )
+    r = row()
+    rf.apply(r, GIDS, NOW)
+    assert "realtime_source" not in r
+
+
+def test_stale_source_is_skipped_for_the_next(tmp_path, monkeypatch):
+    stops = {
+        "S1|de:02000:0|2027-01-04T10:00": {"siri": entry(120), "delfi": entry(60)},
+        "S1|de:02000:1|2027-01-04T10:02": {"siri": entry(120), "delfi": entry(60)},
+    }
+    write(
+        tmp_path,
+        monkeypatch,
+        stops,
+        {"siri": {"ts": NOW - 900}, "delfi": {"ts": NOW - 30}},
+    )
+    stops = [
+        ("de:02000:0", datetime(2027, 1, 4, 10, 0)),
+        ("de:02000:1", datetime(2027, 1, 4, 10, 2)),
+    ]
+    assert rf.lookup("S1", "S", stops, NOW) == ("delfi", {0: 60, 1: 60})
+
+
+@pytest.mark.parametrize("mode, source", [("S", "siri"), ("U", "delfi")])
+def test_source_order_per_mode(tmp_path, monkeypatch, mode, source):
+    keys = ["X|de:02000:0|2027-01-04T10:00", "X|de:02000:1|2027-01-04T10:02"]
+    write(
+        tmp_path,
+        monkeypatch,
+        {k: {"siri": entry(120), "delfi": entry(60)} for k in keys},
+    )
+    stops = [
+        ("de:02000:0", datetime(2027, 1, 4, 10, 0)),
+        ("de:02000:1", datetime(2027, 1, 4, 10, 2)),
+    ]
+    assert rf.lookup("X", mode, stops, NOW)[0] == source
+
+
+def test_without_file_nothing_happens(monkeypatch):
+    monkeypatch.setattr(rf, "REALTIME_FILE", "")
+    r = row()
+    rf.apply(r, GIDS, NOW)
+    assert "realtime_source" not in r

@@ -217,6 +217,8 @@ def _feature(
         text = f"{text}<br>nach Fahrplan, ohne Echtzeit"
     elif minutes > 0:
         text = f"{text}<br>+{minutes} Minuten"
+    if row.get("realtime_source"):
+        text = f"{text}<br>Echtzeit über {row['realtime_source']}"
     icon = (
         f"https://cloud.geofox.de/icon/line?height={ICON_HEIGHT}"
         f"&lineKey={row['line_id']}&fileFormat=SVG"
@@ -239,6 +241,7 @@ def _feature(
             "straight": straight,
             "units": _unit_numbers(row),
             "planOnly": plan_only,
+            "realtimeSource": row.get("realtime_source"),
         },
     }
 
