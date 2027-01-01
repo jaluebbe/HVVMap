@@ -10,7 +10,7 @@ import requests
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from hvv_map import gti_archive
+from hvv_map import gti_archive, realtime_fallback
 from hvv_map.course_log import KIND_TRIP, call_entry, log_calls
 from hvv_map.departures import berlin_now
 from hvv_map.gti_client import GtiClient
@@ -36,7 +36,14 @@ COURSE_END_SKIP_MINUTES = 5  # a course ending sooner is not refreshed
 COURSE_TIME_TOLERANCE_MINUTES = 10  # requested time vs. the course's own times
 # U-Bahn: every station is in the live departures, which carry the delays;
 # a course is refetched only when they contradict it (as ubahnkarte).
+# Regional trains too while DELFI/SIRI deliver their delays (realtime_fallback).
 ON_CHANGE_MODES = {"U"}
+
+
+def _on_change(mode: str | None, now_ts: float) -> bool:
+    return mode in ON_CHANGE_MODES or realtime_fallback.primary_live(mode, now_ts)
+
+
 COURSE_DELAY_JUMP_SECONDS = 180  # live vs. course delay at the same stop
 COURSE_CHANGE_COOLDOWN_SECONDS = 120  # not for a new cancellation
 
@@ -252,7 +259,7 @@ def course_jobs(live: dict | None, cached: dict, now: datetime, now_ts: float):
                 and dep["station"]["id"] != entry.get("station_id")
             ]
             mode = mode_for_line(deps[0].get("line") or {})
-            on_change = mode in ON_CHANGE_MODES
+            on_change = _on_change(mode, now_ts)
             if outside:
                 urgent.append((key, _dep_request(start, outside[0]), REASON_STATION))
             elif on_change:
@@ -280,7 +287,7 @@ def course_jobs(live: dict | None, cached: dict, now: datetime, now_ts: float):
             service_id not in by_id
             and entry
             and entry.get("stops")
-            and mode in ON_CHANGE_MODES
+            and _on_change(mode, now_ts)
         ):
             window_ts = _window_start_ts(live, mode)
             job = _change_job(key, entry, deps, window_ts, now_ts, None)
@@ -294,7 +301,7 @@ def course_jobs(live: dict | None, cached: dict, now: datetime, now_ts: float):
             and entry.get("stops")
             and entry.get("request")
             and now_ts - entry["fetched_at"] >= COURSE_REFRESH_SECONDS
-            and entry.get("mode") not in ON_CHANGE_MODES
+            and not _on_change(entry.get("mode"), now_ts)
             and _is_running(entry, now)
         ):
             stale.append(

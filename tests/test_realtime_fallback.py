@@ -132,3 +132,26 @@ def test_local_epoch_ignores_the_host_time_zone(monkeypatch):
     finally:
         monkeypatch.delenv("TZ")
         time.tzset()
+
+
+def test_regional_delays_replace_gti_where_the_source_has_them(tmp_path, monkeypatch):
+    write(tmp_path, monkeypatch, {
+        "RE7|de:02000:0|2027-01-04T10:00": {"delfi": entry(180)},
+        "RE7|de:02000:1|2027-01-04T10:02": {"delfi": entry(240)},
+    })  # fmt: skip
+    r = row(line="RE7", mode="R", delays=(60, 60, 60))
+    rf.apply(r, GIDS, NOW)
+    assert [s["delay"] for s in r["stops"]] == [180, 240, 60]
+    assert r["realtime_source"] == "DELFI" and r["max_delay"] == 240
+
+
+def test_primary_live_needs_a_fresh_source(tmp_path, monkeypatch):
+    write(tmp_path, monkeypatch, {}, {"delfi": {"ts": NOW - 60}})
+    assert rf.primary_live("R", NOW) and not rf.primary_live("U", NOW)
+    write(
+        tmp_path,
+        monkeypatch,
+        {},
+        {"delfi": {"ts": NOW - 900}, "siri": {"ts": NOW - 900}},
+    )
+    assert not rf.primary_live("R", NOW)
