@@ -9,7 +9,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from hvv_map import train_numbers
+from hvv_map import realtime_fallback, train_numbers
 from hvv_map.departure_pairing import pair
 from hvv_map.gtilive_geojson import mode_for_line
 from hvv_map.departures_tree import (
@@ -523,6 +523,15 @@ def _number_stops(trip: dict, course: dict | None) -> list[tuple]:
     return sorted(stops, key=lambda s: s[1])
 
 
+def _global_ids(trip: dict, course: dict | None) -> dict[str, str]:
+    """Station id -> globalId (DHID) of the anchor and course stops."""
+    ids = {s["station_id"]: s["global_id"] for s in trip["stops"] if s.get("global_id")}
+    for stop in (course or {}).get("stops") or []:
+        if stop.get("id") and stop.get("global_id"):
+            ids.setdefault(stop["id"], stop["global_id"])
+    return ids
+
+
 def _course_failed(course: dict | None) -> bool:
     """A fetch was tried but gave no stops (GTI error or a discarded answer)."""
     return course is not None and not course.get("stops")
@@ -997,6 +1006,7 @@ def build_trip_table(
         return {"summary": {}, "trips": [], "live_only": []}
     courses = courses or {}
     memory = vehicle_memory or {}
+    now_ts = (now or berlin_now()).timestamp()
 
     trips = _plan_trips(by_service, plan_anchor)
     planned_of: dict[str, list[datetime]] = defaultdict(list)
@@ -1228,6 +1238,7 @@ def build_trip_table(
             rows[-1]["train_number"] = train_numbers.lookup(
                 trip["line"], _number_stops(trip, course)
             )
+        realtime_fallback.apply(rows[-1], _global_ids(trip, course), now_ts)
         per_line[trip["line"]]["trips"] += 1
         per_line[trip["line"]][_COUNTER_KEY[status]] += 1
 

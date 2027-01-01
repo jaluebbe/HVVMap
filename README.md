@@ -295,6 +295,14 @@ enables the AIS layer.
 (`scripts/daily.sh`); S-Bahn, AKN and regional trains then show their train number
 in the tooltip. Without it they show none.
 
+`REALTIME_STOPS_FILE` (fetcher and api) points to `realtime_stops.json` of
+transitfeeds-de (`loggers/realtime_stops.py`). Trips GTI lists without any
+realtime then take their delays from DELFI or SIRI (U-Bahn: DELFI, then SIRI VBN;
+S-Bahn: SIRI, then DELFI; AKN and regional trains: DELFI first), if a fresh source
+has delays at two or more of their stops and at more than half of those it
+knows. The tooltip then says "Echtzeit über DELFI" or "über SIRI". Cancellations
+are never taken from there. Without the variable nothing changes.
+
 Debug access (optional, api): token-protected read-only endpoints for offline
 analysis, hidden from the API docs. They answer 404 unless
 `HVVMAP_DEBUG_TOKEN_SHA256` holds the SHA-256 hex digest of a token, and for any
