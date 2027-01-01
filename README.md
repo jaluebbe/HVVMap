@@ -302,6 +302,11 @@ S-Bahn: SIRI, then DELFI; AKN and regional trains: DELFI first), if a fresh sour
 has delays at two or more of their stops and at more than half of those it
 knows. The tooltip then says "Echtzeit über DELFI" or "über SIRI". Cancellations
 are never taken from there. Without the variable nothing changes.
+Regional trains take these delays always, not only without GTI realtime: between
+the few stations whose departures are fetched, DELFI and SIRI were far more
+accurate (25.–27.11.2026: 3 min or more off at 14 % of stops instead of 34 %).
+While such a source is fresh, their GTI courses are refetched only when a live
+departure contradicts them, as for the U-Bahn.
 
 Debug access (optional, api): token-protected read-only endpoints for offline
 analysis, hidden from the API docs. They answer 404 unless

@@ -1,3 +1,4 @@
+import pytest
 import json
 from datetime import datetime
 
@@ -482,3 +483,35 @@ def test_u_bahn_change_waits_for_the_cooldown_and_newer_live_data():
     newer_cancel = _u_cached(-10)
     cancelled = _u_live({**_dep(5, "B", 30), "cancelled": True})
     assert _u_jobs(cancelled, newer_cancel) == []
+
+
+R_LINE = {"name": "RE7", "dlid": "de:hvv:RE7:", "type": {"shortInfo": "RE"}}
+
+
+def _r_cached(age):
+    cached = _between(5, 0)
+    cached["live:5"].update(fetched_at=LIVE_TS - age, mode="R")
+    return cached
+
+
+@pytest.mark.parametrize("live_source", [True, False])
+def test_regional_course_is_refreshed_by_age_only_without_live_delfi_siri(
+    monkeypatch, live_source
+):
+    monkeypatch.setattr(
+        trip_courses.realtime_fallback,
+        "primary_live",
+        lambda mode, now: live_source and mode == "R",
+    )
+    live = _u_live({**_dep(5, "B", 30, line=R_LINE), "delay": 60})
+    assert bool(_u_jobs(live, _r_cached(4000))) is not live_source
+
+
+def test_regional_course_is_refetched_on_a_delay_jump_while_delfi_siri_live(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        trip_courses.realtime_fallback, "primary_live", lambda mode, now: mode == "R"
+    )
+    live = _u_live({**_dep(5, "B", 30, line=R_LINE), "delay": 240})
+    assert _u_jobs(live, _r_cached(600)) == [("live:5", "delay_jump")]

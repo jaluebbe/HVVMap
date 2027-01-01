@@ -1,4 +1,7 @@
-"""Delays from DELFI or SIRI for trips GTI lists without any realtime.
+"""Delays from DELFI or SIRI: for trips GTI lists without any realtime, and
+for regional trains (PRIMARY_MODES) always, where DELFI and SIRI are more
+accurate than GTI between the few stations whose departures are fetched
+(measured 25.–27.11.2026).
 
 Reads realtime_stops.json of transitfeeds-de (loggers/realtime_stops.py) from
 REALTIME_STOPS_FILE: per "LINE|DHID|planned local departure" the delay,
@@ -27,6 +30,7 @@ SOURCES = {
 MAX_AGE_S = {"delfi": 300, "siri": 600, "siri_nahsh": 600, "siri_vbn": 600}
 LABELS = {"delfi": "DELFI", "siri": "SIRI", "siri_nahsh": "SIRI", "siri_vbn": "SIRI"}
 MIN_MATCHES = 2
+PRIMARY_MODES = {"R"}
 
 _cache: dict = {"mtime": None, "data": None}
 
@@ -98,10 +102,24 @@ def lookup(
     return None
 
 
+def primary_live(mode: str, now: float) -> bool:
+    """True while a source for a PRIMARY_MODES mode is fresh: then its
+    delays replace GTI's and its GTI courses are refetched only on change."""
+    data = _load()
+    if not data or mode not in PRIMARY_MODES:
+        return False
+    sources = data.get("sources", {})
+    return any(
+        now - ((sources.get(s) or {}).get("ts") or 0) <= MAX_AGE_S[s]
+        for s in SOURCES[mode]
+    )
+
+
 def apply(row: dict, global_ids: dict[str, str], now: float) -> None:
-    """Set delays from the fallback on a row without GTI realtime, plus
-    row["realtime_source"] ("DELFI" or "SIRI")."""
-    if has_realtime(row):
+    """Set delays from DELFI or SIRI on a row without GTI realtime, or on any
+    row of a PRIMARY_MODES mode (GTI delays stay where the source has none),
+    plus row["realtime_source"] ("DELFI" or "SIRI")."""
+    if row["mode"] not in PRIMARY_MODES and has_realtime(row):
         return
     stops = [
         (
@@ -117,4 +135,5 @@ def apply(row: dict, global_ids: dict[str, str], now: float) -> None:
     for i, delay in delays.items():
         row["stops"][i]["delay"] = delay
     row["realtime_source"] = LABELS[source]
-    row["max_delay"] = max(delays.values())
+    known = [s["delay"] for s in row["stops"] if s.get("delay") is not None]
+    row["max_delay"] = max(known) if known else None
