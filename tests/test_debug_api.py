@@ -30,6 +30,7 @@ def client(tmp_path, monkeypatch):
     shared = tmp_path / "siri"
     shared.mkdir()
     (shared / "siri_20270101.jsonl.gz").write_bytes(b"\x1f\x8b" + b"x" * 2000)
+    (shared / "hamburg_gtfs_20270101.zip").write_bytes(b"PK")
     (shared / ".env").write_text("SECRET=1")
     (shared / "client.key").write_text("key")
     (tmp_path / "secret.json").write_text("{}")
@@ -47,8 +48,11 @@ def test_lists_only_allowed_files(client):
     response = client.get("/api/debug/files", headers=HEADERS)
     assert response.status_code == 200
     files = response.json()["files"]
-    assert [f["name"] for f in files] == ["siri/siri_20270101.jsonl.gz"]
-    assert files[0]["size"] == 2002
+    assert [f["name"] for f in files] == [
+        "siri/hamburg_gtfs_20270101.zip",
+        "siri/siri_20270101.jsonl.gz",
+    ]
+    assert files[1]["size"] == 2002
 
 
 def test_serves_listed_file_unchanged(client):

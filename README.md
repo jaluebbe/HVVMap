@@ -316,7 +316,7 @@ request without that token (`Authorization: Bearer <token>`).
 
 `HVVMAP_DEBUG_DIRS` names the shared directories as `label=/path,...`, e.g.
 `gti=/debug/gti-archive,siri=/debug/delfi-siri`. Only regular files directly in
-them ending in `.gz`, `.zst`, `.jsonl`, `.json` or `.csv` are served, no hidden
+them ending in `.gz`, `.zst`, `.zip`, `.jsonl`, `.json` or `.csv` are served, no hidden
 files or symlinks, and only by their listed name. Mount the directories
 read-only into the api container and never share directories with credentials
 or certificates. Nothing can be changed through these endpoints.

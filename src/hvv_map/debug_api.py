@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse
 
 from hvv_map.course_log import read_calls
 
-ALLOWED_SUFFIXES = (".gz", ".zst", ".jsonl", ".json", ".csv")
+ALLOWED_SUFFIXES = (".gz", ".zst", ".zip", ".jsonl", ".json", ".csv")
 STATUS_KEYS = (
     "hvv:departures:anchor_start",
     "hvv:departures:live",
