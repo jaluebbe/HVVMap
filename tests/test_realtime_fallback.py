@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -116,3 +116,19 @@ def test_without_file_nothing_happens(monkeypatch):
     r = row()
     rf.apply(r, GIDS, NOW)
     assert "realtime_source" not in r
+
+
+def test_local_epoch_ignores_the_host_time_zone(monkeypatch):
+    import time
+
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        wall = datetime(2027, 1, 4, 10, 0)  # Berlin, UTC+1
+        assert (
+            rf.local_epoch(wall)
+            == datetime(2027, 1, 4, 9, 0, tzinfo=timezone.utc).timestamp()
+        )
+    finally:
+        monkeypatch.delenv("TZ")
+        time.tzset()

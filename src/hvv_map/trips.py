@@ -1006,7 +1006,7 @@ def build_trip_table(
         return {"summary": {}, "trips": [], "live_only": []}
     courses = courses or {}
     memory = vehicle_memory or {}
-    now_ts = (now or berlin_now()).timestamp()
+    now_ts = realtime_fallback.local_epoch(now or berlin_now())
 
     trips = _plan_trips(by_service, plan_anchor)
     planned_of: dict[str, list[datetime]] = defaultdict(list)
