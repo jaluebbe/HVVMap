@@ -11,8 +11,10 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 REALTIME_FILE = os.environ.get("REALTIME_STOPS_FILE", "")
+BERLIN = ZoneInfo("Europe/Berlin")
 
 # sources per mode, best first
 SOURCES = {
@@ -44,6 +46,11 @@ def _load() -> dict | None:
             return None
         _cache["mtime"] = mtime
     return _cache["data"]
+
+
+def local_epoch(wall: datetime) -> float:
+    """Epoch seconds of a naive Berlin wall-clock time (plan and live anchors)."""
+    return wall.replace(tzinfo=BERLIN).timestamp()
 
 
 def _station(global_id: str) -> str:
