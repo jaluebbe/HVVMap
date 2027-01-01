@@ -295,6 +295,31 @@ enables the AIS layer.
 (`scripts/daily.sh`); S-Bahn, AKN and regional trains then show their train number
 in the tooltip. Without it they show none.
 
+Debug access (optional, api): token-protected read-only endpoints for offline
+analysis, hidden from the API docs. They answer 404 unless
+`HVVMAP_DEBUG_TOKEN_SHA256` holds the SHA-256 hex digest of a token, and for any
+request without that token (`Authorization: Bearer <token>`).
+
+| Endpoint | Content |
+|---|---|
+| `GET /api/debug/files` | shared files with size and modification time |
+| `GET /api/debug/file?name=label/file` | one of these files, unchanged (no gzip) |
+| `GET /api/debug/status` | Redis keys (present, TTL, `fetched_at`), last GTI course calls with duration and result |
+
+`HVVMAP_DEBUG_DIRS` names the shared directories as `label=/path,...`, e.g.
+`gti=/debug/gti-archive,siri=/debug/delfi-siri`. Only regular files directly in
+them ending in `.gz`, `.zst`, `.jsonl`, `.json` or `.csv` are served, no hidden
+files or symlinks, and only by their listed name. Mount the directories
+read-only into the api container and never share directories with credentials
+or certificates. Nothing can be changed through these endpoints.
+
+```bash
+# token and its hash; keep the token out of files and URLs
+python3 -c "import secrets,hashlib; t='hvm_'+secrets.token_urlsafe(32); print(t, hashlib.sha256(t.encode()).hexdigest())"
+```
+
+To revoke, remove the variable or set a new hash and restart the api container.
+
 ## History
 
 The `getVehicleMap` implementation (fetcher job, `segment_cache`,

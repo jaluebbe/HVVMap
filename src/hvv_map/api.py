@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 
 from hvv_map.announcement_categories import classify_category
 from hvv_map.course_cache import cache_summary
+from hvv_map import debug_api
 from hvv_map.course_log import COURSE_LOG_MAX, read_calls
 from hvv_map.departures_tree import build_station_tree, parse_anchor
 from hvv_map.gti_shapes import DEFAULT_DB_PATH as GTI_SHAPES_DB_PATH
@@ -48,8 +49,22 @@ from hvv_map.trips import (
 
 mimetypes.add_type("text/javascript", ".cjs")
 
+
+class SelectiveGZipMiddleware(GZipMiddleware):
+    """GZip except for paths serving already packed files."""
+
+    SKIP_PREFIXES = ("/api/debug/",)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith(self.SKIP_PREFIXES):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
 app = FastAPI()
-app.add_middleware(GZipMiddleware, minimum_size=1024)
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
+app.include_router(debug_api.router)
 
 # Other sites may use the basemap (style, tiles, glyphs, sprites); the live
 # layers stay same-origin. Comma-separated origins.
@@ -297,6 +312,12 @@ REDIS_LIVE_KEY = "hvv:departures:live"
 REDIS_TRIP_COURSES_KEY = "hvv:trips:courses"  # written by trip_courses.py
 REDIS_POSITIONS_KEY = "hvv:positions_gtilive"  # written by trip_positions.py
 REDIS_AIS_KEY = "hvv:ais:hadag"  # written by ais.py
+
+
+@app.get("/api/debug/status", include_in_schema=False)
+def debug_status(request: Request):
+    debug_api._authorize(request)
+    return debug_api.status(_redis_client)
 
 
 def _read_cached_payload(key: str) -> dict:
