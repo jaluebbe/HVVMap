@@ -535,6 +535,17 @@ def test_after_a_cancelled_stop_only_known_stops_count_as_served():
     assert _served([a, b, c, {**d, "known": True}]) == [a, b, c, {**d, "known": True}]
 
 
+def test_diversion_stop_appended_after_cancelled_rest_ends_the_run():
+    from hvv_map.trip_positions import _served
+
+    hbf = {"station": "Hbf", "at": "2027-01-02T11:52", "known": True}
+    hmb = {"station": "Hammerbrook", "at": "2027-01-02T11:55", "cancelled": True}
+    wbg = {"station": "Wilhelmsburg", "at": "2027-01-02T12:03", "cancelled": True}
+    bto = {"station": "Berliner Tor", "at": "2027-01-02T11:54", "known": True}
+
+    assert _served([hbf, hmb, wbg, bto]) == [hbf, bto]
+
+
 def test_partially_cancelled_trip_runs_to_its_last_served_stop():
     row = _row(status="ausgefallen")
     row["stops"][-1] = {**row["stops"][-1], "cancelled": True}
