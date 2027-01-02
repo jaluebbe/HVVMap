@@ -5,9 +5,10 @@ accurate than GTI between the few stations whose departures are fetched
 
 Reads realtime_stops.json of transitfeeds-de (loggers/realtime_stops.py) from
 REALTIME_STOPS_FILE: per "LINE|DHID|planned local departure" the delay,
-cancellation and platform of each source. Only delays are taken, never
-cancellations: DELFI reported many wrong ones (31.12.2026), and stops SIRI
-alone calls skipped could not be confirmed.
+cancellation and platform of each source. DELFI cancellations are never
+taken (many wrong ones on 31.12.2026). SIRI cancellations are taken for the
+S-Bahn only as a run of CANCEL_MIN_RUN or more consecutive stops: SIRI also
+calls single stops skipped that GTI lists as served.
 """
 
 import json
@@ -31,6 +32,8 @@ MAX_AGE_S = {"delfi": 300, "siri": 600, "siri_nahsh": 600, "siri_vbn": 600}
 LABELS = {"delfi": "DELFI", "siri": "SIRI", "siri_nahsh": "SIRI", "siri_vbn": "SIRI"}
 MIN_MATCHES = 2
 PRIMARY_MODES = {"R"}
+CANCEL_SOURCES = {"S": "siri"}
+CANCEL_MIN_RUN = 2
 
 _cache: dict = {"mtime": None, "data": None}
 
@@ -72,6 +75,26 @@ def has_realtime(row: dict) -> bool:
     return False
 
 
+def _entries(
+    data: dict,
+    source: str,
+    line: str,
+    stops: list[tuple[str | None, datetime]],
+    now: float,
+) -> dict[int, dict] | None:
+    """{stop index: entry} of a fresh source, None if the source is stale."""
+    ts = (data.get("sources", {}).get(source) or {}).get("ts")
+    if not ts or now - ts > MAX_AGE_S[source]:
+        return None
+    table = data.get("stops", {})
+    keys = {
+        i: f"{line}|{_station(gid)}|{planned:%Y-%m-%dT%H:%M}"
+        for i, (gid, planned) in enumerate(stops)
+        if gid and planned
+    }
+    return {i: table[k][source] for i, k in keys.items() if source in table.get(k, {})}
+
+
 def lookup(
     line: str, mode: str, stops: list[tuple[str | None, datetime]], now: float
 ) -> tuple[str, dict[int, int]] | None:
@@ -81,25 +104,37 @@ def lookup(
     data = _load()
     if not data or mode not in SOURCES:
         return None
-    table, sources = data.get("stops", {}), data.get("sources", {})
-    keys = {
-        i: f"{line}|{_station(gid)}|{planned:%Y-%m-%dT%H:%M}"
-        for i, (gid, planned) in enumerate(stops)
-        if gid and planned
-    }
     for source in SOURCES[mode]:
-        ts = (sources.get(source) or {}).get("ts")
-        if not ts or now - ts > MAX_AGE_S[source]:
+        entries = _entries(data, source, line, stops, now)
+        if entries is None:
             continue
-        entries = {
-            i: table[k][source] for i, k in keys.items() if source in table.get(k, {})
-        }
         delays = {
             i: e["delay"] for i, e in entries.items() if e.get("delay") is not None
         }
         if len(delays) >= MIN_MATCHES and len(delays) * 2 > len(entries):
             return source, delays
     return None
+
+
+def cancellations(
+    line: str, mode: str, stops: list[tuple[str | None, datetime]], now: float
+) -> set[int]:
+    """Indices of stops in runs of CANCEL_MIN_RUN or more stops the source
+    knows, all of them cancelled, with no stop it knows as served between."""
+    data = _load()
+    source = CANCEL_SOURCES.get(mode)
+    if not data or not source:
+        return set()
+    entries = _entries(data, source, line, stops, now) or {}
+    found, run = set(), []
+    for i in sorted(entries) + [None]:
+        if i is not None and entries[i].get("cancelled"):
+            run.append(i)
+            continue
+        if len(run) >= CANCEL_MIN_RUN:
+            found.update(range(run[0], run[-1] + 1))
+        run = []
+    return found
 
 
 def primary_live(mode: str, now: float) -> bool:
@@ -118,7 +153,8 @@ def primary_live(mode: str, now: float) -> bool:
 def apply(row: dict, global_ids: dict[str, str], now: float) -> None:
     """Set delays from DELFI or SIRI on a row without GTI realtime, or on any
     row of a PRIMARY_MODES mode (GTI delays stay where the source has none),
-    plus row["realtime_source"] ("DELFI" or "SIRI")."""
+    plus row["realtime_source"] ("DELFI" or "SIRI"). On a row without GTI
+    realtime, also mark the stops cancelled that cancellations() returns."""
     if row["mode"] not in PRIMARY_MODES and has_realtime(row):
         return
     stops = [
@@ -128,12 +164,23 @@ def apply(row: dict, global_ids: dict[str, str], now: float) -> None:
         )
         for s in row["stops"]
     ]
+    cancelled = (
+        set()
+        if has_realtime(row)
+        else cancellations(row["line"], row["mode"], stops, now)
+    )
+    for i in cancelled:
+        row["stops"][i]["cancelled"] = True
+        row["stops"][i]["delay"] = None
+    if cancelled:
+        row["realtime_source"] = LABELS[CANCEL_SOURCES[row["mode"]]]
     found = lookup(row["line"], row["mode"], stops, now)
     if not found:
         return
     source, delays = found
     for i, delay in delays.items():
-        row["stops"][i]["delay"] = delay
+        if i not in cancelled:
+            row["stops"][i]["delay"] = delay
     row["realtime_source"] = LABELS[source]
     known = [s["delay"] for s in row["stops"] if s.get("delay") is not None]
     row["max_delay"] = max(known) if known else None

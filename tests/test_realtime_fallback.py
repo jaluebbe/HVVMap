@@ -155,3 +155,76 @@ def test_primary_live_needs_a_fresh_source(tmp_path, monkeypatch):
         {"delfi": {"ts": NOW - 900}, "siri": {"ts": NOW - 900}},
     )
     assert not rf.primary_live("R", NOW)
+
+
+def s_row(n=5):
+    times = [f"2027-01-04T10:{2 * i:02d}" for i in range(n)]
+    return {
+        "line": "S3",
+        "mode": "S",
+        "max_delay": None,
+        "stops": [
+            {
+                "station_id": f"Master:{i}",
+                "at": t,
+                "delay": None,
+                "cancelled": False,
+                "match": None,
+            }
+            for i, t in enumerate(times)
+        ],
+    }
+
+
+S_GIDS = {f"Master:{i}": f"de:02000:{i}" for i in range(5)}
+
+
+def s_key(i):
+    return f"S3|de:02000:{i}|2027-01-04T10:{2 * i:02d}"
+
+
+def test_s_bahn_takes_siri_cancellation_runs(tmp_path, monkeypatch):
+    write(tmp_path, monkeypatch, {
+        s_key(0): {"siri": entry(0)},
+        s_key(2): {"siri": entry(None, 1)},
+        s_key(3): {"siri": entry(None, 1)},
+        s_key(4): {"siri": entry(None, 1)},
+    })  # fmt: skip
+    r = s_row()
+    rf.apply(r, S_GIDS, NOW)
+    assert [s["cancelled"] for s in r["stops"]] == [False, False, True, True, True]
+    assert r["realtime_source"] == "SIRI"
+
+
+def test_single_skipped_stop_is_not_taken(tmp_path, monkeypatch):
+    write(tmp_path, monkeypatch, {
+        s_key(1): {"siri": entry(0)},
+        s_key(2): {"siri": entry(None, 1)},
+        s_key(3): {"siri": entry(0)},
+        s_key(4): {"siri": entry(None, 1)},
+    })  # fmt: skip
+    r = s_row()
+    rf.apply(r, S_GIDS, NOW)
+    assert not any(s["cancelled"] for s in r["stops"])
+
+
+def test_cancellations_need_fresh_siri_and_no_gti_realtime(tmp_path, monkeypatch):
+    stops = {s_key(i): {"siri": entry(None, 1)} for i in range(3)}
+    write(tmp_path, monkeypatch, stops, {"siri": {"ts": NOW - 3600}})
+    r = s_row()
+    rf.apply(r, S_GIDS, NOW)
+    assert not any(s["cancelled"] for s in r["stops"])
+    write(tmp_path, monkeypatch, stops)
+    r = s_row()
+    r["stops"][4]["delay"] = 0
+    rf.apply(r, S_GIDS, NOW)
+    assert not any(s["cancelled"] for s in r["stops"])
+
+
+def test_delfi_cancellations_are_not_taken_for_s_bahn(tmp_path, monkeypatch):
+    write(
+        tmp_path, monkeypatch, {s_key(i): {"delfi": entry(None, 1)} for i in range(3)}
+    )
+    r = s_row()
+    rf.apply(r, S_GIDS, NOW)
+    assert not any(s["cancelled"] for s in r["stops"])
