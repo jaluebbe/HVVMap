@@ -246,11 +246,35 @@ def _feature(
     }
 
 
+def _diverted_first(stops: list[dict]) -> list[dict]:
+    """Stops with served stops that come before the first cancelled one in
+    time moved in front of it: GTI appends a diversion stop after the
+    cancelled rest of the course (Hbf, then Berliner Tor instead of
+    Hammerbrook … Neugraben)."""
+    first = next((i for i, s in enumerate(stops) if s.get("cancelled")), None)
+    limit = stops[first].get("at") if first is not None else None
+    if not limit:
+        return stops
+    limit = datetime.fromisoformat(limit)
+    moved = [
+        s
+        for s in stops[first + 1 :]
+        if not s.get("cancelled")
+        and s.get("at")
+        and datetime.fromisoformat(s["at"]) < limit
+    ]
+    if not moved:
+        return stops
+    rest = [s for s in stops[first:] if not any(s is m for m in moved)]
+    return stops[:first] + moved + rest
+
+
 def _served(stops: list[dict]) -> list[dict]:
     """Stops from the first to the last one the train serves; cancelled stops
     before and after are cut, the train does not run there. After the first
     cancelled stop, a stop counts as served only if known to be (live or
     course): GTI flags only the departures it lists, e.g. a short turn."""
+    stops = _diverted_first(stops)
     first = next((i for i, s in enumerate(stops) if s.get("cancelled")), len(stops))
     kept = [
         i
